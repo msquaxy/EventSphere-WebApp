@@ -8,6 +8,7 @@
   },
   "scripts": {
     "lint": "node --check index.js",
+    "test": "node --test",
     "serve": "npm run lint && firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions"
   },

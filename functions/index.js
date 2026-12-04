@@ -3,6 +3,7 @@ import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { randomBytes, randomUUID, timingSafeEqual, createHmac } from "node:crypto";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import { onSchedule } from "firebase-functions/v2/scheduler";
+import { amountToMinorUnits, verifyHitPaySignature } from "./hitpay.js";
 
 initializeApp();
 const db = getFirestore();
@@ -95,6 +96,15 @@ function checkoutOrigin(context) {
   return origin.replace(/\/$/, "");
 }
 
+function isHitPayCheckoutUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && (url.hostname === "hit-pay.com" || url.hostname.endsWith(".hit-pay.com"));
+  } catch {
+    return false;
+  }
+}
+
 async function releaseOrder(orderId) {
   await db.runTransaction(async (transaction) => {
     const orderRef = db.collection("orders").doc(orderId);
@@ -123,8 +133,10 @@ export const createCheckoutSession = onCall(runtime, async (request) => {
   if (quantity > available) throw new HttpsError("failed-precondition", `Only ${Math.max(0, available)} tickets remain.`);
 
   const isFree = event.priceCentavos === 0;
-  const paymongoKey = process.env.PAYMONGO_SECRET_KEY;
-  if (!isFree && !paymongoKey && !isEmulator) {
+  const hitPayKey = process.env.HITPAY_API_KEY;
+  const hitPayWebhookSalt = process.env.HITPAY_WEBHOOK_SALT;
+  const hitPayApiUrl = (process.env.HITPAY_API_URL || "https://api.sandbox.hit-pay.com").replace(/\/+$/, "");
+  if (!isFree && !isEmulator && (!hitPayKey || !hitPayWebhookSalt)) {
     throw new HttpsError("failed-precondition", "Payments are not configured yet. Please contact the organizer.");
   }
 
@@ -151,7 +163,7 @@ export const createCheckoutSession = onCall(runtime, async (request) => {
       totalCentavos: current.priceCentavos * quantity,
       eventStartAt: current.startAt,
       status: "pending",
-      paymentProvider: isFree ? "free" : "paymongo",
+      paymentProvider: isFree ? "free" : isEmulator ? "demo" : "hitpay",
       checkoutSessionId: null,
       expiresAt: isFree ? null : Timestamp.fromMillis(Date.now() + reservationMinutes * 60_000),
       createdAt,
@@ -168,56 +180,121 @@ export const createCheckoutSession = onCall(runtime, async (request) => {
     return { free: true, orderId };
   }
 
-  if (isEmulator && !paymongoKey) return { demo: true, orderId };
+  if (isEmulator) return { demo: true, orderId };
 
   let response;
   try {
-    response = await fetch("https://api.paymongo.com/v2/checkout_sessions", {
+    const body = new URLSearchParams({
+      amount: ((event.priceCentavos * quantity) / 100).toFixed(2),
+      currency: "PHP",
+      email: profile.email,
+      name: profile.fullName,
+      purpose: `${event.title} — ${quantity} ticket${quantity === 1 ? "" : "s"}`,
+      reference_number: reference,
+      redirect_url: `${origin}/checkout/return?orderId=${encodeURIComponent(orderId)}`,
+      allow_repeated_payments: "false",
+    });
+    response = await fetch(`${hitPayApiUrl}/v1/payment-requests`, {
       method: "POST",
       headers: {
-        Authorization: `Basic ${Buffer.from(`${paymongoKey}:`).toString("base64")}`,
-        "Content-Type": "application/json",
+        "X-BUSINESS-API-KEY": hitPayKey,
+        "Content-Type": "application/x-www-form-urlencoded",
+        "X-Requested-With": "XMLHttpRequest",
       },
-      body: JSON.stringify({
-        data: {
-          attributes: {
-            line_items: [{
-              name: `${event.title} — General Admission`,
-              description: `${quantity} EventSphere ticket${quantity === 1 ? "" : "s"}`,
-              amount: event.priceCentavos,
-              currency: "PHP",
-              quantity,
-            }],
-            payment_method_types: ["card", "gcash", "paymaya", "qrph"],
-            success_url: `${origin}/checkout/return?orderId=${encodeURIComponent(orderId)}`,
-            cancel_url: `${origin}/events/${encodeURIComponent(eventId)}?checkout=cancelled`,
-            reference_number: reference,
-            description: event.title,
-            customer_email: profile.email,
-            metadata: { orderId, eventId, reference },
-            pass_on_fees: false,
-            send_email_receipt: true,
-          },
-        },
-      }),
+      body,
+      signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
     await releaseOrder(orderId);
+    console.error("HitPay API request failed", error instanceof Error ? error.message : "Unknown error");
     throw new HttpsError("unavailable", "The payment provider is unavailable. Please try again.");
   }
 
   const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload?.data?.attributes?.checkout_url) {
+  if (!response.ok || !payload?.id || !isHitPayCheckoutUrl(payload?.url)) {
     await releaseOrder(orderId);
-    console.error("PayMongo checkout failed", response.status, payload);
+    console.error("HitPay payment request failed", response.status);
     throw new HttpsError("unavailable", "The payment provider could not open checkout. Please try again.");
   }
 
   await orderRef.update({
-    checkoutSessionId: payload.data.id,
+    checkoutSessionId: payload.id,
     updatedAt: FieldValue.serverTimestamp(),
   });
-  return { checkoutUrl: payload.data.attributes.checkout_url, orderId };
+  return { checkoutUrl: payload.url, orderId };
+});
+
+export const hitpayWebhook = onRequest(runtime, async (request, response) => {
+  const salt = process.env.HITPAY_WEBHOOK_SALT;
+  if (!salt) return response.status(503).json({ error: "HitPay webhook salt is not configured." });
+
+  const rawBody = request.rawBody;
+  const signature = request.headers["hitpay-signature"];
+  if (!signature || !rawBody) return response.status(400).json({ error: "Missing signature or body." });
+  if (!verifyHitPaySignature(rawBody, String(signature), salt)) {
+    return response.status(401).json({ error: "Invalid webhook signature." });
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return response.status(400).json({ error: "Invalid JSON body." });
+  }
+
+  const eventType = String(request.headers["hitpay-event-type"] || "").toLowerCase();
+  const eventObject = String(request.headers["hitpay-event-object"] || "").toLowerCase();
+  if (eventType && !["completed", "payment_request.completed"].includes(eventType)) {
+    return response.status(200).json({ received: true });
+  }
+  if (eventObject && eventObject !== "payment_request") {
+    return response.status(200).json({ received: true });
+  }
+  if (String(payload.status || "").toLowerCase() !== "completed") {
+    return response.status(200).json({ received: true });
+  }
+
+  const payment = Array.isArray(payload.payments)
+    ? payload.payments.find((item) => String(item.status || "").toLowerCase() === "succeeded")
+    : null;
+  if (!payment || !payload.reference_number || !payload.id) {
+    return response.status(200).json({ received: true });
+  }
+
+  const match = await db.collection("orders")
+    .where("reference", "==", String(payload.reference_number))
+    .limit(1)
+    .get();
+  const orderSnapshot = match.docs[0];
+  if (!orderSnapshot) return response.status(200).json({ received: true, warning: "Unknown booking" });
+
+  const order = orderSnapshot.data();
+  if (order.paymentProvider !== "hitpay") {
+    return response.status(200).json({ received: true, warning: "Payment provider does not match" });
+  }
+  if (order.checkoutSessionId && order.checkoutSessionId !== payload.id) {
+    return response.status(200).json({ received: true, warning: "Payment request does not match booking" });
+  }
+
+  const paidAmount = amountToMinorUnits(payment.amount ?? payload.amount);
+  const currency = String(payment.currency || payload.currency || "").toUpperCase();
+  if (paidAmount !== order.totalCentavos || currency !== "PHP") {
+    console.error("HitPay amount mismatch", orderSnapshot.id, paidAmount, order.totalCentavos, currency);
+    return response.status(200).json({ received: true, warning: "Amount mismatch" });
+  }
+
+  const fulfillment = await fulfillOrder(orderSnapshot.id);
+  if (fulfillment.status !== "paid") {
+    console.error("HitPay payment received for a non-pending booking", orderSnapshot.id, fulfillment.status);
+    return response.status(200).json({ received: true, warning: "Booking could not be fulfilled" });
+  }
+  await orderSnapshot.ref.update({
+    paymentId: payment.id || null,
+    paymentSource: payment.payment_type || null,
+    checkoutSessionId: payload.id,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  return response.status(200).json({ received: true });
 });
 
 export const paymongoWebhook = onRequest(runtime, async (request, response) => {
