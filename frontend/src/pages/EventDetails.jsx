@@ -103,6 +103,7 @@ export default function EventDetails() {
           <div className="event-host-line"><span className="avatar">{initials(event.organizerName)}</span><span>Hosted by <strong>{event.organizerName || "Independent organizer"}</strong></span><span className="verified-host"><Check size={12} /> Community host</span></div>
           {socialLinks.length > 0 && <div className="organizer-social-links"><strong>Follow the organizer</strong>{socialLinks.map(([label, url]) => <a key={label} href={url.trim()} target="_blank" rel="noopener noreferrer">{label}<ExternalLink size={13} /></a>)}</div>}
           {socialError && <div className="notice notice-error">{socialError}</div>}
+          {event.priceCentavos > 0 && !event.hitPayPaymentLink && <div className="notice notice-error">The organizer hasn’t added a HitPay payment link yet.</div>}
         </div>
       </div>
       <div className="event-detail-layout">
@@ -125,9 +126,9 @@ export default function EventDetails() {
           <div className="checkout-total"><span>Total</span><strong>{formatMoney((event.priceCentavos || 0) * quantity)}</strong></div>
           {error && <div className="notice notice-error">{error}</div>}
           {notice && <div className="notice notice-success">{notice}</div>}
-          <button className="button button-dark button-full checkout-button" onClick={checkout} disabled={submitting || unavailable}>{submitting ? "Creating booking..." : isPast ? "Event has ended" : event.status === "cancelled" ? "Event cancelled" : remaining === 0 ? "Sold out" : event.priceCentavos && !event.hitPayPaymentLink ? "Payment setup incomplete" : event.priceCentavos ? "Get tickets" : "Reserve free tickets"}<ArrowRight size={17} /></button>
+          <button className="button button-dark button-full checkout-button" onClick={checkout} disabled={submitting || unavailable}>{submitting ? "Creating booking…" : isPast ? "Event has ended" : event.status === "cancelled" ? "Event cancelled" : remaining === 0 ? "Sold out" : event.priceCentavos && !event.hitPayPaymentLink ? "Payment setup incomplete" : event.priceCentavos ? "Get tickets" : "Reserve free tickets"}<ArrowRight size={17} /></button>
           <p className="checkout-note"><ShieldCheck size={14} /> {event.priceCentavos ? "Manual payment confirmation by the organizer." : "Reserve your free tickets."}</p>
-          <p className="payment-methods">{event.priceCentavos ? "You will pay through the organizer's HitPay link. Your request does not reserve capacity; tickets are issued only after the organizer verifies payment." : "Free tickets are confirmed after you reserve them."}</p>
+          <p className="payment-methods">{event.priceCentavos ? "You’ll pay through the organizer’s HitPay link. Your request does not reserve capacity; tickets are issued only after the organizer verifies payment." : "Free tickets are confirmed after you reserve them."}</p>
           {!isAuthenticated && <p className="checkout-login-note">You’ll log in or create an account before payment.</p>}
           {user?.id === event.organizerId && <Link className="text-button organizer-edit-link" to={`/organizer/events/${event.id}/edit`}>Manage this event <ArrowRight size={14} /></Link>}
         </aside>
