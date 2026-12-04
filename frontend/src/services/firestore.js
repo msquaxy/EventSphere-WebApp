@@ -4,9 +4,11 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -17,6 +19,125 @@ import { db } from "../firebase/config";
 export async function getEvent(eventId) {
   const snapshot = await getDoc(doc(db, "events", eventId));
   return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null;
+}
+
+export async function createManualHitPayOrder(event, user, quantity) {
+  if (!event?.hitPayPaymentLink || !Number.isInteger(quantity) || quantity < 1 || quantity > 6) {
+    throw new Error("This event is not ready for manual HitPay checkout.");
+  }
+  const orderRef = doc(collection(db, "orders"));
+  const reference = `ES-${orderRef.id.slice(0, 8).toUpperCase()}`;
+  await setDoc(orderRef, {
+    reference,
+    eventId: event.id,
+    attendeeId: user.id,
+    attendeeName: user.fullName,
+    attendeeEmail: user.email,
+    quantity,
+    totalCentavos: event.priceCentavos * quantity,
+    eventStartAt: event.startAt,
+    paymentProvider: "hitpay_manual",
+    paymentLink: event.hitPayPaymentLink,
+    status: "pending_manual",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return { orderId: orderRef.id };
+}
+
+export async function confirmManualHitPayOrder(orderId, organizerId) {
+  return runTransaction(db, async (transaction) => {
+    const orderRef = doc(db, "orders", orderId);
+    const orderSnapshot = await transaction.get(orderRef);
+    if (!orderSnapshot.exists()) throw new Error("Booking not found.");
+    const order = orderSnapshot.data();
+    if (order.status !== "pending_manual" || order.paymentProvider !== "hitpay_manual") {
+      throw new Error("This booking is no longer waiting for payment confirmation.");
+    }
+
+    const eventRef = doc(db, "events", order.eventId);
+    const eventSnapshot = await transaction.get(eventRef);
+    if (!eventSnapshot.exists()) throw new Error("Event not found.");
+    const event = eventSnapshot.data();
+    const startAt = event.startAt?.toDate ? event.startAt.toDate() : new Date(event.startAt);
+    const available = event.capacity - (event.soldCount || 0) - (event.reservedCount || 0);
+    if (event.status !== "published" || startAt <= new Date()) {
+      throw new Error("This event is no longer accepting ticket confirmations.");
+    }
+    if (order.quantity > available) {
+      throw new Error("There are not enough tickets remaining. Do not confirm this payment; arrange a refund.");
+    }
+
+    const ticketRefs = Array.from({ length: order.quantity }, () => doc(collection(db, "tickets")));
+    const timestamp = serverTimestamp();
+    transaction.update(orderRef, {
+      status: "paid",
+      ticketIds: ticketRefs.map((ticketRef) => ticketRef.id),
+      manualConfirmedBy: organizerId,
+      paidAt: timestamp,
+      updatedAt: timestamp,
+    });
+    transaction.update(eventRef, {
+      soldCount: (event.soldCount || 0) + order.quantity,
+      lastManualConfirmationOrderId: orderId,
+      updatedAt: timestamp,
+    });
+    ticketRefs.forEach((ticketRef) => {
+      const bytes = crypto.getRandomValues(new Uint8Array(6));
+      const code = `ES-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+      transaction.set(ticketRef, {
+        orderId,
+        eventId: order.eventId,
+        attendeeId: order.attendeeId,
+        attendeeName: order.attendeeName,
+        code,
+        status: "valid",
+        createdAt: timestamp,
+      });
+    });
+    return { eventTitle: event.title, quantity: order.quantity };
+  });
+}
+
+export async function checkInTicket(eventId, rawCode, organizerId) {
+  const code = String(rawCode || "").trim().toUpperCase();
+  if (!eventId || !code) throw new Error("Enter a ticket code.");
+
+  const matches = await getDocs(query(
+    collection(db, "tickets"),
+    where("eventId", "==", eventId),
+    where("code", "==", code),
+    limit(2),
+  ));
+  if (!matches.docs.length) throw new Error("Ticket not found.");
+  if (matches.docs.length > 1) throw new Error("This ticket code is ambiguous. Contact support.");
+
+  const ticketRef = matches.docs[0].ref;
+  return runTransaction(db, async (transaction) => {
+    const ticketSnapshot = await transaction.get(ticketRef);
+    if (!ticketSnapshot.exists()) throw new Error("Ticket not found.");
+    const ticket = ticketSnapshot.data();
+    if (ticket.eventId !== eventId) throw new Error("This ticket belongs to a different event.");
+
+    const eventRef = doc(db, "events", eventId);
+    const eventSnapshot = await transaction.get(eventRef);
+    if (!eventSnapshot.exists()) throw new Error("Event not found.");
+    const event = eventSnapshot.data();
+    if (event.organizerId !== organizerId) throw new Error("You can only check in guests at your own events.");
+    if (ticket.status === "checked_in") throw new Error("This ticket has already been checked in.");
+    if (ticket.status !== "valid") throw new Error("This ticket is not valid.");
+
+    transaction.update(ticketRef, {
+      status: "checked_in",
+      checkedInAt: serverTimestamp(),
+      checkedInBy: organizerId,
+    });
+    return {
+      ticket: { id: ticketSnapshot.id, ...ticket },
+      eventTitle: event.title,
+      attendeeName: ticket.attendeeName,
+    };
+  });
 }
 
 export function subscribePublishedEvents(callback, onError) {
@@ -65,6 +186,21 @@ export function subscribeEventOrders(eventId, callback, onError) {
   );
 }
 
+export function subscribeOrdersForEvents(eventIds, callback, onError) {
+  const uniqueIds = [...new Set(eventIds)];
+  if (!uniqueIds.length) {
+    callback([]);
+    return () => {};
+  }
+
+  const ordersByEvent = new Map();
+  const unsubscribers = uniqueIds.map((eventId) => subscribeEventOrders(eventId, (orders) => {
+    ordersByEvent.set(eventId, orders);
+    callback([...ordersByEvent.values()].flat());
+  }, onError));
+  return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+}
+
 export async function getOrdersForEvents(eventIds) {
   if (!eventIds.length) return [];
   const snapshots = await Promise.all(eventIds.map((eventId) => getDocs(
@@ -93,10 +229,17 @@ export function subscribeOrder(orderId, callback, onError) {
   }, onError);
 }
 
-export async function getOrganizer(organizerId) {
+export async function getOrganizerSocials(organizerId) {
   if (!organizerId) return null;
-  const snapshot = await getDoc(doc(db, "users", organizerId));
+  const snapshot = await getDoc(doc(db, "organizerSocials", organizerId));
   return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null;
+}
+
+export async function saveOrganizerSocials(organizerId, values) {
+  await setDoc(doc(db, "organizerSocials", organizerId), {
+    ...values,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function addSavedEvent(userId, eventId) {

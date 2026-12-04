@@ -14,10 +14,18 @@ export default function QRScanner({ onScan, active = true }) {
 
   useEffect(() => {
     if (!active || !videoRef.current) return undefined;
+    if (!window.isSecureContext) {
+      setError("Camera access requires HTTPS. Open the secure EventSphere website, or use localhost when testing.");
+      return undefined;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("This browser does not support camera access. Try an up-to-date browser or enter the ticket code below.");
+      return undefined;
+    }
     let cancelled = false;
     setError("");
     const reader = new BrowserMultiFormatReader();
-    reader.decodeFromVideoDevice(undefined, videoRef.current, (result) => {
+    reader.decodeFromConstraints({ video: { facingMode: { ideal: "environment" } }, audio: false }, videoRef.current, (result) => {
       if (result && !cancelled) callbackRef.current?.(result.getText());
     }).then((controls) => {
       if (cancelled) controls?.stop();
@@ -25,8 +33,18 @@ export default function QRScanner({ onScan, active = true }) {
         controlsRef.current = controls;
         setScanning(true);
       }
-    }).catch(() => {
-      if (!cancelled) setError("Camera access is unavailable. Allow camera permission or enter the ticket code below.");
+    }).catch((cameraError) => {
+      if (cancelled) return;
+      console.error("QR scanner could not start the camera", cameraError);
+      if (cameraError.name === "NotAllowedError" || cameraError.name === "SecurityError") {
+        setError("Camera permission is blocked. Allow camera access for this site in your browser settings, then try again.");
+      } else if (cameraError.name === "NotFoundError") {
+        setError("No camera was found. Connect a camera or enter the ticket code below.");
+      } else if (cameraError.name === "NotReadableError") {
+        setError("The camera may be in use by another app. Close other camera apps and try again.");
+      } else {
+        setError("Camera access failed. Check this site’s camera permission or enter the ticket code below.");
+      }
     });
     return () => {
       cancelled = true;

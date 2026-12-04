@@ -65,8 +65,7 @@ export default function EventDetails() {
       } else if (session.demo) {
         router.push({ pathname: "/checkout/[orderId]", params: { orderId: session.orderId, demo: "1" } });
       } else if (session.checkoutUrl) {
-        // PayMongo hosted checkout (GCash, Maya, QR Ph, card). The webhook confirms the booking,
-        // and the next screen listens for that change.
+        // HitPay hosted checkout. The webhook confirms the booking, and the next screen listens for that change.
         await WebBrowser.openBrowserAsync(session.checkoutUrl);
         router.push({ pathname: "/checkout/[orderId]", params: { orderId: session.orderId } });
       }
@@ -168,7 +167,7 @@ export default function EventDetails() {
           <Text style={styles.h2}>Good to know</Text>
           <Know icon="time-outline" title="Arrive a little early" text="Doors open 30 minutes before the event. Have your QR ticket ready." />
           <Know icon="people-outline" title="All are welcome" text="This is an inclusive, community-focused experience." />
-          <Know icon="shield-checkmark-outline" title="Book with confidence" text="Secure checkout through PayMongo. Your unique QR pass appears in your ticket wallet." />
+          <Know icon="shield-checkmark-outline" title="Book with confidence" text="Secure checkout through HitPay. Your unique QR pass appears in your ticket wallet." />
 
           {user?.id === event.organizerId ? (
             <Button title="Manage this event" variant="outline" icon="create-outline" onPress={() => router.push({ pathname: "/studio/edit", params: { id: event.id } })} />
