@@ -33,7 +33,7 @@ git branch -vv
 | `feature/qr-checkin` | `50f672051ab1895b46b1789fb991f03e3a071a5a` | Move web QR check-in to Firestore | [View commit](https://github.com/msquaxy/EventSphere-WebApp/commit/50f672051ab1895b46b1789fb991f03e3a071a5a) |
 | `dev` integration | `7002d82b98e8713bf2fccd126b1029870271094f` | Integrate the feature branches | [View commit](https://github.com/msquaxy/EventSphere-WebApp/commit/7002d82b98e8713bf2fccd126b1029870271094f) |
 
-These commits and branches are currently local. No push or pull request was performed, so the GitHub commit URLs will resolve after the corresponding commits are pushed.
+The `dev`, `feature/manual-hitpay`, and `feature/qr-checkin` branches were pushed to `origin` on December 4, 2026. The GitHub commit URLs above should resolve. No pull request has been opened; the work remains on the published branches.
 
 To inspect an individual change locally:
 
