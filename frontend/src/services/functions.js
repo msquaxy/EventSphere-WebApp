@@ -22,11 +22,6 @@ export async function createCheckout(eventId, quantity) {
   return result.data;
 }
 
-export async function checkInTicket(code) {
-  const result = await invoke("checkInTicket")({ code });
-  return result.data;
-}
-
 export async function cancelPendingOrder(orderId) {
   const result = await invoke("cancelOrder")({ orderId });
   return result.data;
