@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -98,6 +99,47 @@ export async function confirmManualHitPayOrder(orderId, organizerId) {
   });
 }
 
+
+export async function checkInTicket(eventId, rawCode, organizerId) {
+  const code = String(rawCode || "").trim().toUpperCase();
+  if (!eventId || !code) throw new Error("Enter a ticket code.");
+
+  const matches = await getDocs(query(
+    collection(db, "tickets"),
+    where("eventId", "==", eventId),
+    where("code", "==", code),
+    limit(2),
+  ));
+  if (!matches.docs.length) throw new Error("Ticket not found.");
+  if (matches.docs.length > 1) throw new Error("This ticket code is ambiguous. Contact support.");
+
+  const ticketRef = matches.docs[0].ref;
+  return runTransaction(db, async (transaction) => {
+    const ticketSnapshot = await transaction.get(ticketRef);
+    if (!ticketSnapshot.exists()) throw new Error("Ticket not found.");
+    const ticket = ticketSnapshot.data();
+    if (ticket.eventId !== eventId) throw new Error("This ticket belongs to a different event.");
+
+    const eventRef = doc(db, "events", eventId);
+    const eventSnapshot = await transaction.get(eventRef);
+    if (!eventSnapshot.exists()) throw new Error("Event not found.");
+    const event = eventSnapshot.data();
+    if (event.organizerId !== organizerId) throw new Error("You can only check in guests at your own events.");
+    if (ticket.status === "checked_in") throw new Error("This ticket has already been checked in.");
+    if (ticket.status !== "valid") throw new Error("This ticket is not valid.");
+
+    transaction.update(ticketRef, {
+      status: "checked_in",
+      checkedInAt: serverTimestamp(),
+      checkedInBy: organizerId,
+    });
+    return {
+      ticket: { id: ticketSnapshot.id, ...ticket },
+      eventTitle: event.title,
+      attendeeName: ticket.attendeeName,
+    };
+  });
+}
 
 export function subscribePublishedEvents(callback, onError) {
   return onSnapshot(

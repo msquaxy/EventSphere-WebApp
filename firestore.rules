@@ -143,6 +143,18 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
+    function canOrganizerCheckInTicket() {
+      let event = get(/databases/$(database)/documents/events/$(resource.data.eventId)).data;
+      return activeUser()
+        && profile(request.auth.uid).role == 'organizer'
+        && event.organizerId == request.auth.uid
+        && resource.data.status == 'valid'
+        && request.resource.data.status == 'checked_in'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'checkedInAt', 'checkedInBy'])
+        && request.resource.data.checkedInAt == request.time
+        && request.resource.data.checkedInBy == request.auth.uid;
+    }
+
     match /users/{uid} {
       allow read: if (signedIn() && (request.auth.uid == uid || isAdmin()));
       allow create: if signedIn()
@@ -201,7 +213,9 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (activeUser() && resource.data.attendeeId == request.auth.uid)
         || ownsEvent(resource.data.eventId);
-      allow write: if isAdmin();
+      allow create: if isAdmin() || canCreateManualTicket(ticketId);
+      allow update: if isAdmin() || canOrganizerCheckInTicket();
+      allow delete: if isAdmin();
     }
 
     match /savedEvents/{savedId} {
