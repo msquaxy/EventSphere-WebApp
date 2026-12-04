@@ -159,16 +159,25 @@ service cloud.firestore {
       allow read: if (signedIn() && (request.auth.uid == uid || isAdmin()));
       allow create: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['fullName', 'email', 'role', 'status', 'city', 'phone', 'createdAt', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['firstName', 'lastName', 'fullName', 'email', 'role', 'status', 'city', 'phone', 'createdAt', 'updatedAt'])
+        && request.resource.data.firstName is string
+        && request.resource.data.firstName.size() > 0
+        && request.resource.data.lastName is string
+        && request.resource.data.lastName.size() > 0
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() >= 2
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.role in ['attendee', 'organizer']
-        && request.resource.data.status == 'active';
+        && request.resource.data.status == 'active'
+        && request.resource.data.phone is string;
       allow update: if isAdmin()
         || (request.auth.uid == uid
           && activeUser()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'city', 'phone', 'updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstName', 'lastName', 'fullName', 'city', 'phone', 'updatedAt'])
+          && request.resource.data.firstName is string
+          && request.resource.data.firstName.size() > 0
+          && request.resource.data.lastName is string
+          && request.resource.data.lastName.size() > 0
           && request.resource.data.fullName is string
           && request.resource.data.fullName.size() >= 2);
       allow delete: if isAdmin();
