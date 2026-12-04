@@ -39,15 +39,6 @@ export function initials(name = "") {
   return name.split(" ").filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
 
-export function isHttpsUrl(value) {
-  if (typeof value !== "string" || !value.trim()) return false;
-  try {
-    return new URL(value.trim()).protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 export function errorMessage(error, fallback = "Something went wrong. Please try again.") {
   const messages = {
     "auth/email-already-in-use": "An account with this email already exists.",

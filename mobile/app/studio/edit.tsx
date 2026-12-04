@@ -252,7 +252,7 @@ export default function EventEditor() {
           <TextField label="Price (PHP)" value={form.price} onChangeText={(v) => update("price", v)} keyboardType="decimal-pad" hint="0 for a free event" style={{ flex: 1 }} />
           <TextField label="Capacity" value={form.capacity} onChangeText={(v) => update("capacity", v)} keyboardType="number-pad" hint="Maximum guests" style={{ flex: 1 }} />
         </View>
-        <Notice>Secure checkout is provided by HitPay. Available payment methods depend on your HitPay account. EventSphere never stores card details.</Notice>
+        <Notice>PayMongo securely processes GCash, Maya, QR Ph, and card payments. EventSphere never stores card details.</Notice>
       </Section>
 
       <Section title="Cover image" note="Make a great first impression.">

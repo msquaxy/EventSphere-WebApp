@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, LoaderCircle, QrCode, ScanLine, Ticket, UsersRound, XCircle } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
-import { checkInTicket, getEvent, getTicketsForEvent, subscribeEventOrders, subscribeOrganizerEvents } from "../services/firestore.js";
+import { getEvent, getTicketsForEvent, subscribeEventOrders, subscribeOrganizerEvents } from "../services/firestore.js";
+import { checkInTicket } from "../services/functions.js";
 import { errorMessage, formatDate, formatTime } from "../lib/format.js";
 import Loading from "../components/Loading.jsx";
 import QRScanner from "../components/QRScanner.jsx";
@@ -52,7 +53,7 @@ export default function CheckIn() {
     if (processingRef.current) return;
     processingRef.current = true; setProcessing(true); setError(""); setResult(null);
     try {
-      const response = await checkInTicket(eventId, rawCode.trim(), user.id);
+      const response = await checkInTicket(rawCode.trim());
       setResult({ success: true, ...response });
       setScanning(false);
       await refreshTickets(eventId);

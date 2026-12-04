@@ -11,7 +11,7 @@ website (Authentication, Cloud Firestore and the Cloud Functions), so:
 
 - **Everyone:** browse and search events, filter by category, city, date or distance; event details; save events;
   log in, register, forgot password.
-- **Attendees:** book tickets (free events and HitPay checkout), ticket wallet with QR passes, booking history,
+- **Attendees:** book tickets (free events and PayMongo checkout), ticket wallet with QR passes, booking history,
   cancel pending reservations, edit profile.
 - **Organizers (and admins):** studio with revenue and sales, create/edit/publish events, QR-scan check-in
   (camera or manual code) with guest list.
@@ -35,7 +35,7 @@ request's `Origin` header, which mobile apps don't send. Make sure `APP_ORIGIN` 
 for the deployed functions, as the website README already asks for paid checkout. Otherwise booking from the app
 fails with "Set APP_ORIGIN to your secure website URL." Browsing, login and everything else are unaffected.
 
-Paid checkout opens HitPay in an in-app browser. The booking is confirmed by the HitPay webhook and the
+Paid checkout opens PayMongo in an in-app browser. The booking is confirmed by the existing PayMongo webhook and the
 app shows the confirmed QR tickets automatically when it arrives.
 
 ## Local emulator mode (optional)

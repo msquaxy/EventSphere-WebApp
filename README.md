@@ -10,9 +10,8 @@ EventSphere is a community events web application for discovering local events, 
 - Protected routes and server-side authorization with Firestore rules and Cloud Functions
 - Attendee ticket wallet and booking history
 - Organizer event creation, editing, sales overview, and QR-code check-in
-- Organizer social links managed from the profile and shown on public event pages
 - Admin dashboard for managing members, events, and bookings
-- Manual HitPay payment links and organizer-confirmed paid bookings on the web
+- PayMongo checkout integration for paid events
 - Local Firebase Emulator setup with seeded demonstration data
 
 ## Technology Stack
@@ -21,7 +20,7 @@ EventSphere is a community events web application for discovering local events, 
 - Authentication and database: Firebase Authentication and Cloud Firestore
 - Backend: Firebase Cloud Functions with the Firebase Admin SDK
 - Hosting: Firebase Hosting
-- Web payments: organizer-managed HitPay payment links with manual verification
+- Payments: PayMongo Hosted Checkout
 - Maps: Mapbox
 - Tickets: QR code generation and ZXing barcode scanning
 
@@ -42,8 +41,6 @@ EventSphere/
 │   └── package.json
 ├── functions/
 │   ├── index.js
-│   ├── hitpay.js
-│   ├── hitpay.test.js
 │   └── package.json
 ├── scripts/
 │   └── seed.mjs
@@ -60,7 +57,7 @@ EventSphere/
 - npm
 - A Firebase project for live Firebase mode
 - Firebase CLI, installed by the root `npm install`
-- A HitPay account for paid checkout
+- A PayMongo account only if testing live paid checkout
 
 ## Installation
 
@@ -227,9 +224,7 @@ npm.cmd run dev
 
 ### 7. Deploy Cloud Functions
 
-The web app uses Firestore for paid HitPay booking requests, organizer confirmation, and QR check-in. Cloud
-Functions are still used for free-ticket checkout, booking cancellation, reservation cleanup, and mobile
-checkout/check-in:
+Cloud Functions are required for checkout, booking cancellation, check-in, and reservation cleanup:
 
 ```powershell
 npm.cmd run deploy:functions
@@ -237,30 +232,11 @@ npm.cmd run deploy:functions
 
 Firebase Cloud Functions deployment may require the project's Blaze billing plan.
 
-Copy `functions/.env.example` to `functions/.env` and configure these server-side values:
+For live paid checkout, configure the following server-side values:
 
-- `HITPAY_API_KEY` from the matching HitPay environment
-- `HITPAY_API_URL` (`https://api.sandbox.hit-pay.com` for sandbox or `https://api.hit-pay.com` for production)
-- `HITPAY_WEBHOOK_SALT` from the HitPay webhook endpoint
+- `PAYMONGO_SECRET_KEY`
+- `PAYMONGO_WEBHOOK_SECRET`
 - `APP_ORIGIN`
-
-Register the deployed `hitpayWebhook` function URL in the HitPay Dashboard and subscribe to
-`payment_request.completed`. Set `HITPAY_WEBHOOK_SALT` to the salt for that webhook endpoint. The webhook
-validates HitPay's signature and confirms the amount and currency for mobile/legacy hosted checkout before tickets are issued. Keep the legacy
-`PAYMONGO_WEBHOOK_SECRET` configured until any existing PayMongo checkout sessions have settled.
-
-HitPay's sandbox uses separate credentials and has a limited set of payment methods; it may not support
-PHP methods. Use the production HitPay account and its enabled PHP payment methods only when ready for real
-payments. The integration leaves `payment_methods[]` unspecified so HitPay offers methods enabled for the account.
-
-### Manual HitPay links for web events
-
-For a paid web event, create a reusable HitPay payment link that allows the attendee to enter an amount, then
-paste its HTTPS URL into the event's **HitPay payment link** field before publishing. Attendees create a booking
-request, pay the displayed total through that link, and include the booking reference in the payment note when
-possible. The organizer must independently verify the successful payment and exact amount in HitPay, then
-confirm it in Organizer Studio to issue tickets. Payments are not detected automatically, and pending requests
-do not reserve event capacity; if capacity is gone before confirmation, the organizer must arrange a refund.
 
 ### 8. Build and deploy hosting
 

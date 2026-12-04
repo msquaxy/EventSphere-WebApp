@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, ArrowUpRight, CalendarDays, CircleDollarSign, Eye, LayoutDashboard, Plus, QrCode, Ticket, TrendingUp } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
-import { confirmManualHitPayOrder, subscribeOrdersForEvents, subscribeOrganizerEvents } from "../services/firestore.js";
+import { getOrdersForEvents, subscribeOrganizerEvents } from "../services/firestore.js";
 import { errorMessage, formatDate, formatMoney, toDate } from "../lib/format.js";
 import EmptyState from "../components/EmptyState.jsx";
 import Loading from "../components/Loading.jsx";
@@ -13,17 +13,16 @@ export default function OrganizerDashboard() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busyOrderId, setBusyOrderId] = useState("");
 
   useEffect(() => subscribeOrganizerEvents(user.id, (items) => { setEvents(items); setLoading(false); }, (err) => { setError(errorMessage(err)); setLoading(false); }), [user.id]);
 
   useEffect(() => {
-    return subscribeOrdersForEvents(events.map((event) => event.id), setOrders, (err) => setError(errorMessage(err)));
+    let active = true;
+    getOrdersForEvents(events.map((event) => event.id)).then((items) => { if (active) setOrders(items); }).catch((err) => { if (active) setError(errorMessage(err)); });
+    return () => { active = false; };
   }, [events]);
 
   const paidOrders = useMemo(() => orders.filter((order) => order.status === "paid"), [orders]);
-  const pendingManualOrders = useMemo(() => orders.filter((order) => order.status === "pending_manual" && order.paymentProvider === "hitpay_manual"), [orders]);
   const revenue = paidOrders.reduce((total, order) => total + (order.totalCentavos || 0), 0);
   const ticketsSold = paidOrders.reduce((total, order) => total + (order.quantity || 0), 0);
   const chart = useMemo(() => Array.from({ length: 7 }, (_, index) => {
@@ -33,30 +32,19 @@ export default function OrganizerDashboard() {
   }), [paidOrders]);
   const maxChart = Math.max(...chart.map((item) => item.value), 1);
 
-  const confirmPayment = async (order) => {
-    if (!window.confirm(`Confirm that ${formatMoney(order.totalCentavos)} was received in HitPay for ${order.reference}? This will issue ${order.quantity} ticket${order.quantity === 1 ? "" : "s"}.`)) return;
-    setBusyOrderId(order.id); setError(""); setNotice("");
-    try {
-      const result = await confirmManualHitPayOrder(order.id, user.id);
-      setNotice(`Payment verified and ${result.quantity} ticket${result.quantity === 1 ? "" : "s"} issued for ${result.eventTitle}.`);
-    } catch (err) { setError(errorMessage(err)); }
-    finally { setBusyOrderId(""); }
-  };
-
   if (loading) return <Loading label="Opening your organizer studio…" />;
 
   return (
     <div className="studio-page">
       <div className="studio-shell page-shell">
         <div className="studio-heading"><div><span className="section-kicker">ORGANIZER STUDIO</span><h1>Make good things happen.</h1><p>Welcome back, {user.fullName.split(" ")[0]}. Here’s how your events are doing.</p></div><Link className="button button-dark" to="/organizer/events/new"><Plus size={17} /> Create event</Link></div>
-        {error && <div className="notice notice-error">{error}</div>}{notice && <div className="notice notice-success">{notice}</div>}
+        {error && <div className="notice notice-error">{error}</div>}
         <div className="studio-stats">
           <div><span className="stat-icon"><CircleDollarSign size={22} /></span><small>GROSS REVENUE</small><strong>{formatMoney(revenue)}</strong><span>From confirmed ticket sales</span></div>
           <div><span className="stat-icon"><Ticket size={22} /></span><small>TICKETS SOLD</small><strong>{ticketsSold}</strong><span>Across all your events</span></div>
           <div><span className="stat-icon"><CalendarDays size={22} /></span><small>YOUR EVENTS</small><strong>{events.length}</strong><span>{events.filter((event) => event.status === "published").length} currently published</span></div>
           <div><span className="stat-icon"><TrendingUp size={22} /></span><small>AVG. TICKET VALUE</small><strong>{formatMoney(ticketsSold ? Math.round(revenue / ticketsSold) : 0)}</strong><span>Per confirmed ticket</span></div>
         </div>
-        {pendingManualOrders.length > 0 && <section className="studio-panel pending-payments-panel"><div className="panel-heading"><div><h2>Payments to verify</h2><p>Check each successful payment in HitPay before confirming it here. Confirmation issues the guest’s tickets.</p></div><span className="count-badge">{pendingManualOrders.length}</span></div><div className="table-scroll"><table className="data-table"><thead><tr><th>Reference</th><th>Guest</th><th>Event</th><th>Amount</th><th>Action</th></tr></thead><tbody>{pendingManualOrders.map((order) => { const event = events.find((item) => item.id === order.eventId); const available = event ? event.capacity - (event.soldCount || 0) - (event.reservedCount || 0) : 0; const canConfirm = event?.status === "published" && available >= order.quantity; return <tr key={order.id}><td><strong>{order.reference}</strong><small>{order.quantity} ticket{order.quantity === 1 ? "" : "s"}</small></td><td><strong>{order.attendeeName}</strong><small>{order.attendeeEmail}</small></td><td>{event?.title || "Event unavailable"}</td><td><strong>{formatMoney(order.totalCentavos)}</strong></td><td>{canConfirm ? <button className="button button-dark button-small" disabled={busyOrderId === order.id} onClick={() => confirmPayment(order)}>{busyOrderId === order.id ? "Confirming…" : "Confirm payment"}</button> : <span className="muted-text">Capacity unavailable — do not confirm; arrange a refund.</span>}</td></tr>; })}</tbody></table></div></section>}
         {!events.length ? (
           <EmptyState title="Let’s make your first event happen" description="Create an event page, set your ticket price, and share it with your community. We’ll handle the booking and QR tickets." action={<Link className="button button-dark" to="/organizer/events/new"><Plus size={16} /> Create your first event</Link>} />
         ) : (

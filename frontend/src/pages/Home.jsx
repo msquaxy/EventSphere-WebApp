@@ -205,7 +205,7 @@ export default function Home() {
           <div className="center-heading"><span className="section-kicker">LESS PLANNING. MORE LIVING.</span><h2>From “we should” to “we went.”</h2><p>EventSphere makes it simple to get out and get together.</p></div>
           <div className="steps-grid">
             <div><span className="step-number">01</span><span className="step-icon"><Search size={24} /></span><h3>Find your thing</h3><p>Browse events picked for your neighborhood, your interests, and your kind of weekend.</p></div>
-            <div><span className="step-number">02</span><span className="step-icon"><Ticket size={24} /></span><h3>Request your tickets</h3><p>Pay using the event organizer’s HitPay link. Your organizer verifies payment before your digital tickets appear in your wallet.</p></div>
+            <div><span className="step-number">02</span><span className="step-icon"><Ticket size={24} /></span><h3>Book in a tap</h3><p>Pay securely with GCash, Maya, QR Ph, or card. Your digital ticket lands right in your wallet.</p></div>
             <div><span className="step-number">03</span><span className="step-icon"><UsersRound size={24} /></span><h3>Show up, connect</h3><p>Scan your QR at the door, meet your people, and take home a story worth telling.</p></div>
           </div>
         </div>
@@ -213,9 +213,9 @@ export default function Home() {
 
       <section className="organizer-cta page-shell">
         <div className="cta-art"><img src="/images/community.jpg" alt="Neighbors gathering at a community event" /><span className="cta-spark">✳</span></div>
-        <div className="cta-copy"><span className="section-kicker">FOR THE ONES WHO MAKE IT HAPPEN</span><h2>Have a good idea?<br />Give it a place to happen.</h2><p>Create your event, collect payments through HitPay links, welcome guests, and see your community grow — all from one simple studio.</p><div className="cta-checks"><span><Check size={15} /> Organizer-verified HitPay payments</span><span><Check size={15} /> Live sales & attendee insights</span><span><Check size={15} /> QR-powered check-in</span></div><Link to={isAuthenticated ? "/organizer/events/new" : "/register?role=organizer"} className="button button-lime">Start hosting <ArrowUpRight size={17} /></Link></div>
+        <div className="cta-copy"><span className="section-kicker">FOR THE ONES WHO MAKE IT HAPPEN</span><h2>Have a good idea?<br />Give it a place to happen.</h2><p>Create your event, sell tickets, welcome guests, and see your community grow — all from one simple studio.</p><div className="cta-checks"><span><Check size={15} /> Secure PayMongo checkout</span><span><Check size={15} /> Live sales & attendee insights</span><span><Check size={15} /> QR-powered check-in</span></div><Link to={isAuthenticated ? "/organizer/events/new" : "/register?role=organizer"} className="button button-lime">Start hosting <ArrowUpRight size={17} /></Link></div>
       </section>
-      <div className="trust-bar page-shell"><span><ShieldCheck size={18} /> HitPay link payments, verified by hosts</span><span><Ticket size={18} /> Unique QR tickets after confirmation</span><span><MapPin size={18} /> Made for local communities</span></div>
+      <div className="trust-bar page-shell"><span><ShieldCheck size={18} /> Secure payments with PayMongo</span><span><Ticket size={18} /> Unique QR tickets</span><span><MapPin size={18} /> Made for local communities</span></div>
     </>
   );
 }

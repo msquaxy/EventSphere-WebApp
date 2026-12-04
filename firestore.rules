@@ -17,185 +17,24 @@ service cloud.firestore {
     function isOrganizer() {
       return activeUser() && profile(request.auth.uid).role in ['organizer', 'admin'];
     }
-    function validSocialLink(value) {
-      return value is string && value.size() <= 2048 && (value == '' || value.matches('^https://.+'));
-    }
-    function validEventPaymentLink(data) {
-      return data.priceCentavos == 0
-        || data.status != 'published'
-        || (data.hitPayPaymentLink is string
-          && data.hitPayPaymentLink.size() <= 2048
-          && data.hitPayPaymentLink.matches('^https://.+'));
-    }
     function ownsEvent(eventId) {
       return activeUser() && profile(request.auth.uid).role in ['organizer', 'admin'] && get(/databases/$(database)/documents/events/$(eventId)).data.organizerId == request.auth.uid;
-    }
-    function validManualOrder(data) {
-      let event = get(/databases/$(database)/documents/events/$(data.eventId)).data;
-      let user = profile(request.auth.uid);
-      return activeUser()
-        && data.keys().hasOnly(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'paymentLink', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasAll(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'paymentLink', 'status', 'createdAt', 'updatedAt'])
-        && data.reference is string
-        && data.reference.matches('^ES-[A-Z0-9]{8}$')
-        && data.attendeeId == request.auth.uid
-        && data.attendeeName == user.fullName
-        && data.attendeeEmail == user.email
-        && data.quantity is int
-        && data.quantity >= 1
-        && data.quantity <= 6
-        && event.status == 'published'
-        && event.startAt > request.time
-        && event.priceCentavos is int
-        && event.priceCentavos > 0
-        && event.capacity - event.soldCount - event.reservedCount >= data.quantity
-        && data.totalCentavos == event.priceCentavos * data.quantity
-        && data.eventStartAt == event.startAt
-        && data.paymentProvider == 'hitpay_manual'
-        && data.paymentLink == event.hitPayPaymentLink
-        && data.paymentLink is string
-        && data.paymentLink.matches('^https://.+')
-        && data.status == 'pending_manual'
-        && data.createdAt == request.time
-        && data.updatedAt == request.time;
-    }
-    function ticketCreatedForManualOrder(orderId, ticketId) {
-      let ticketPath = /databases/$(database)/documents/tickets/$(ticketId);
-      let ticket = getAfter(ticketPath).data;
-      return existsAfter(ticketPath)
-        && !exists(ticketPath)
-        && ticket.orderId == orderId
-        && ticket.eventId == resource.data.eventId
-        && ticket.attendeeId == resource.data.attendeeId
-        && ticket.attendeeName == resource.data.attendeeName
-        && ticket.status == 'valid'
-        && ticket.code is string
-        && ticket.createdAt == request.time;
-    }
-    function validManualTicketIds(orderId, ticketIds) {
-      let quantity = resource.data.quantity;
-      return ticketIds is list
-        && ticketIds.size() == quantity
-        && ticketIds.toSet().size() == quantity
-        && (quantity < 1 || ticketCreatedForManualOrder(orderId, ticketIds[0]))
-        && (quantity < 2 || ticketCreatedForManualOrder(orderId, ticketIds[1]))
-        && (quantity < 3 || ticketCreatedForManualOrder(orderId, ticketIds[2]))
-        && (quantity < 4 || ticketCreatedForManualOrder(orderId, ticketIds[3]))
-        && (quantity < 5 || ticketCreatedForManualOrder(orderId, ticketIds[4]))
-        && (quantity < 6 || ticketCreatedForManualOrder(orderId, ticketIds[5]));
-    }
-    function validManualConfirmation(orderId) {
-      let eventPath = /databases/$(database)/documents/events/$(resource.data.eventId);
-      let eventBefore = get(eventPath).data;
-      let eventAfter = getAfter(eventPath).data;
-      return ownsEvent(resource.data.eventId)
-        && resource.data.status == 'pending_manual'
-        && resource.data.paymentProvider == 'hitpay_manual'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'paidAt', 'updatedAt', 'manualConfirmedBy', 'ticketIds'])
-        && request.resource.data.status == 'paid'
-        && request.resource.data.paidAt == request.time
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.manualConfirmedBy == request.auth.uid
-        && validManualTicketIds(orderId, request.resource.data.ticketIds)
-        && eventBefore.status == 'published'
-        && eventBefore.startAt > request.time
-        && eventBefore.capacity - eventBefore.soldCount - eventBefore.reservedCount >= resource.data.quantity
-        && eventAfter.soldCount == eventBefore.soldCount + resource.data.quantity
-        && eventAfter.reservedCount == eventBefore.reservedCount
-        && eventAfter.lastManualConfirmationOrderId == orderId;
-    }
-    function validManualSaleEventUpdate(eventId) {
-      let orderId = request.resource.data.lastManualConfirmationOrderId;
-      let orderPath = /databases/$(database)/documents/orders/$(orderId);
-      let orderBefore = get(orderPath).data;
-      let orderAfter = getAfter(orderPath).data;
-      return activeUser()
-        && resource.data.organizerId == request.auth.uid
-        && profile(request.auth.uid).role == 'organizer'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['soldCount', 'updatedAt', 'lastManualConfirmationOrderId'])
-        && request.resource.data.updatedAt == request.time
-        && orderBefore.eventId == eventId
-        && orderBefore.status == 'pending_manual'
-        && orderBefore.paymentProvider == 'hitpay_manual'
-        && orderAfter.status == 'paid'
-        && orderAfter.manualConfirmedBy == request.auth.uid
-        && request.resource.data.soldCount == resource.data.soldCount + orderBefore.quantity
-        && request.resource.data.soldCount + resource.data.reservedCount <= resource.data.capacity
-        && request.resource.data.reservedCount == resource.data.reservedCount;
-    }
-    function canCreateManualTicket(ticketId) {
-      let orderId = request.resource.data.orderId;
-      let orderPath = /databases/$(database)/documents/orders/$(orderId);
-      let orderBefore = get(orderPath).data;
-      let orderAfter = getAfter(orderPath).data;
-      return activeUser()
-        && ownsEvent(request.resource.data.eventId)
-        && request.resource.data.keys().hasOnly(['orderId', 'eventId', 'attendeeId', 'attendeeName', 'code', 'status', 'createdAt'])
-        && request.resource.data.orderId is string
-        && orderBefore.status == 'pending_manual'
-        && orderAfter.status == 'paid'
-        && orderAfter.paymentProvider == 'hitpay_manual'
-        && orderAfter.manualConfirmedBy == request.auth.uid
-        && orderAfter.ticketIds.hasAny([ticketId])
-        && request.resource.data.eventId == orderAfter.eventId
-        && request.resource.data.attendeeId == orderAfter.attendeeId
-        && request.resource.data.attendeeName == orderAfter.attendeeName
-        && request.resource.data.code is string
-        && request.resource.data.code.matches('^ES-[A-F0-9]{12}$')
-        && request.resource.data.status == 'valid'
-        && request.resource.data.createdAt == request.time;
-    }
-    function canOrganizerCheckInTicket() {
-      let event = get(/databases/$(database)/documents/events/$(resource.data.eventId)).data;
-      return activeUser()
-        && profile(request.auth.uid).role == 'organizer'
-        && event.organizerId == request.auth.uid
-        && resource.data.status == 'valid'
-        && request.resource.data.status == 'checked_in'
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'checkedInAt', 'checkedInBy'])
-        && request.resource.data.checkedInAt == request.time
-        && request.resource.data.checkedInBy == request.auth.uid;
-    }
-
-    match /organizerSocials/{uid} {
-      allow read: if true;
-      allow create, update: if signedIn()
-        && request.auth.uid == uid
-        && isOrganizer()
-        && request.resource.data.keys().hasOnly(['instagram', 'facebook', 'tiktok', 'youtube', 'website', 'updatedAt'])
-        && request.resource.data.keys().hasAll(['instagram', 'facebook', 'tiktok', 'youtube', 'website', 'updatedAt'])
-        && validSocialLink(request.resource.data.instagram)
-        && validSocialLink(request.resource.data.facebook)
-        && validSocialLink(request.resource.data.tiktok)
-        && validSocialLink(request.resource.data.youtube)
-        && validSocialLink(request.resource.data.website)
-        && request.resource.data.updatedAt is timestamp;
-      allow delete: if signedIn() && request.auth.uid == uid && isOrganizer();
     }
 
     match /users/{uid} {
       allow read: if (signedIn() && (request.auth.uid == uid || isAdmin()));
       allow create: if signedIn()
         && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['firstName', 'lastName', 'fullName', 'email', 'role', 'status', 'city', 'phone', 'createdAt', 'updatedAt'])
-        && request.resource.data.firstName is string
-        && request.resource.data.firstName.size() > 0
-        && request.resource.data.lastName is string
-        && request.resource.data.lastName.size() > 0
+        && request.resource.data.keys().hasOnly(['fullName', 'email', 'role', 'status', 'city', 'phone', 'createdAt', 'updatedAt'])
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() >= 2
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.role in ['attendee', 'organizer']
-        && request.resource.data.status == 'active'
-        && request.resource.data.phone is string;
+        && request.resource.data.status == 'active';
       allow update: if isAdmin()
         || (request.auth.uid == uid
           && activeUser()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['firstName', 'lastName', 'fullName', 'city', 'phone', 'updatedAt'])
-          && request.resource.data.firstName is string
-          && request.resource.data.firstName.size() > 0
-          && request.resource.data.lastName is string
-          && request.resource.data.lastName.size() > 0
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['fullName', 'city', 'phone', 'updatedAt'])
           && request.resource.data.fullName is string
           && request.resource.data.fullName.size() >= 2);
       allow delete: if isAdmin();
@@ -208,7 +47,6 @@ service cloud.firestore {
       allow create: if isOrganizer()
         && request.resource.data.organizerId == request.auth.uid
         && request.resource.data.status in ['draft', 'published']
-        && validEventPaymentLink(request.resource.data)
         && request.resource.data.title is string
         && request.resource.data.title.size() > 0
         && request.resource.data.capacity is int
@@ -217,13 +55,10 @@ service cloud.firestore {
         && request.resource.data.priceCentavos >= 0
         && request.resource.data.soldCount == 0
         && request.resource.data.reservedCount == 0;
-      allow update: if (isAdmin()
-        || (activeUser() && resource.data.organizerId == request.auth.uid && profile(request.auth.uid).role == 'organizer'))
+      allow update: if (isAdmin() || (activeUser() && resource.data.organizerId == request.auth.uid && profile(request.auth.uid).role == 'organizer'))
         && request.resource.data.organizerId == resource.data.organizerId
         && request.resource.data.capacity >= resource.data.soldCount + resource.data.reservedCount
-        && validEventPaymentLink(request.resource.data)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['soldCount', 'reservedCount'])
-        || validManualSaleEventUpdate(eventId);
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['soldCount', 'reservedCount']);
       allow delete: if isAdmin() || (activeUser() && resource.data.organizerId == request.auth.uid && resource.data.status == 'draft');
     }
 
@@ -231,18 +66,22 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (activeUser() && resource.data.attendeeId == request.auth.uid)
         || ownsEvent(resource.data.eventId);
-      allow create: if validManualOrder(request.resource.data);
-      allow update: if isAdmin() || validManualConfirmation(orderId);
-      allow delete: if isAdmin();
+      allow create: if activeUser()
+        && request.resource.data.attendeeId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.paymentProvider == 'paymongo'
+        && request.resource.data.quantity is int
+        && request.resource.data.quantity >= 1
+        && request.resource.data.quantity <= 6
+        && request.resource.data.totalCentavos == get(/databases/$(database)/documents/events/$(request.resource.data.eventId)).data.priceCentavos * request.resource.data.quantity;
+      allow update, delete: if isAdmin();
     }
 
     match /tickets/{ticketId} {
       allow read: if isAdmin()
         || (activeUser() && resource.data.attendeeId == request.auth.uid)
         || ownsEvent(resource.data.eventId);
-      allow create: if isAdmin() || canCreateManualTicket(ticketId);
-      allow update: if isAdmin() || canOrganizerCheckInTicket();
-      allow delete: if isAdmin();
+      allow write: if isAdmin();
     }
 
     match /savedEvents/{savedId} {

@@ -84,7 +84,7 @@ export default function CheckoutStatus() {
         <Body muted style={{ textAlign: "center" }}>
           {isDemo
             ? "This is an emulator-only payment. No money will be charged."
-            : "HitPay usually confirms within a few seconds. If you finished paying, keep this screen open and don’t pay again."}
+            : "PayMongo usually confirms within a few seconds. If you finished paying, keep this screen open and don’t pay again."}
         </Body>
         {order ? (
           <View style={styles.reference}>
@@ -173,7 +173,7 @@ export default function CheckoutStatus() {
       <Button title="Go to my ticket wallet" iconRight="arrow-forward" onPress={() => router.replace("/tickets")} />
       <Button title="Discover more events" variant="outline" onPress={() => router.replace("/")} />
       <Text style={styles.secure}>
-        <Ionicons name="shield-checkmark-outline" size={13} color={colors.muted} /> {isDemo ? "Demo booking completed without a real charge." : "Payment confirmed securely by HitPay."}
+        <Ionicons name="shield-checkmark-outline" size={13} color={colors.muted} /> {isDemo ? "Demo booking completed without a real charge." : "Payment confirmed securely by PayMongo."}
       </Text>
       <Sheet visible={Boolean(selected)} title="Your digital ticket" onClose={() => setSelected(null)}>
         {selected ? <TicketPass ticket={selected} event={event} /> : null}

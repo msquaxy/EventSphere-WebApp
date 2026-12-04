@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, Clock, ExternalLink,
+  ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, Clock, CreditCard,
   MapPin, Minus, Plus, Share2, ShieldCheck, Ticket, UsersRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
-import { createManualHitPayOrder, getEvent, getOrganizerSocials } from "../services/firestore.js";
+import { getEvent, getOrganizer } from "../services/firestore.js";
 import { createCheckout } from "../services/functions.js";
-import { errorMessage, formatDate, formatMoney, formatTime, initials, isHttpsUrl, toDate } from "../lib/format.js";
+import { errorMessage, formatDate, formatMoney, formatTime, initials, toDate } from "../lib/format.js";
 import EventMap from "../components/EventMap.jsx";
 import Loading from "../components/Loading.jsx";
 
@@ -16,8 +16,7 @@ export default function EventDetails() {
   const [searchParams] = useSearchParams();
   const { isAuthenticated, user } = useAuth();
   const [event, setEvent] = useState(null);
-  const [organizerSocials, setOrganizerSocials] = useState(null);
-  const [socialError, setSocialError] = useState("");
+  const [organizer, setOrganizer] = useState(null);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
   const [submitting, setSubmitting] = useState(false);
@@ -28,19 +27,12 @@ export default function EventDetails() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setOrganizerSocials(null);
-    setSocialError("");
     getEvent(eventId).then(async (result) => {
       if (!active) return;
       setEvent(result);
       if (result?.organizerId) {
-        try {
-          const links = await getOrganizerSocials(result.organizerId);
-          if (active) setOrganizerSocials(links);
-        }
-        catch (err) {
-          if (active) setSocialError(errorMessage(err, "Could not load organizer links."));
-        }
+        try { setOrganizer(await getOrganizer(result.organizerId)); }
+        catch { setOrganizer(null); }
       }
       if (active) setLoading(false);
     }).catch((err) => { if (active) { setError(errorMessage(err)); setLoading(false); } });
@@ -49,25 +41,13 @@ export default function EventDetails() {
 
   const remaining = useMemo(() => Math.max(0, (event?.capacity || 0) - (event?.soldCount || 0) - (event?.reservedCount || 0)), [event]);
   const isPast = event && toDate(event.startAt) < new Date();
-  const unavailable = !event || event.status !== "published" || remaining < 1 || isPast || (event.priceCentavos > 0 && !event.hitPayPaymentLink);
-  const socialLinks = [
-    ["Instagram", organizerSocials?.instagram],
-    ["Facebook", organizerSocials?.facebook],
-    ["TikTok", organizerSocials?.tiktok],
-    ["YouTube", organizerSocials?.youtube],
-    ["Website", organizerSocials?.website],
-  ].filter(([, url]) => isHttpsUrl(url));
+  const unavailable = !event || event.status !== "published" || remaining < 1 || isPast;
 
   const checkout = async () => {
     setError("");
     if (!isAuthenticated) return navigate("/login", { state: { from: `/events/${eventId}` } });
     setSubmitting(true);
     try {
-      if (event.priceCentavos > 0) {
-        const order = await createManualHitPayOrder(event, user, quantity);
-        navigate(`/checkout/return?orderId=${encodeURIComponent(order.orderId)}`);
-        return;
-      }
       const session = await createCheckout(eventId, quantity);
       if (session.free) {
         navigate(`/checkout/return?orderId=${encodeURIComponent(session.orderId)}`);
@@ -100,10 +80,7 @@ export default function EventDetails() {
           <span className="section-kicker">{event.city.toUpperCase()} · {event.category.toUpperCase()}</span>
           <h1>{event.title}</h1>
           <p>{event.summary}</p>
-          <div className="event-host-line"><span className="avatar">{initials(event.organizerName)}</span><span>Hosted by <strong>{event.organizerName || "Independent organizer"}</strong></span><span className="verified-host"><Check size={12} /> Community host</span></div>
-          {socialLinks.length > 0 && <div className="organizer-social-links"><strong>Follow the organizer</strong>{socialLinks.map(([label, url]) => <a key={label} href={url.trim()} target="_blank" rel="noopener noreferrer">{label}<ExternalLink size={13} /></a>)}</div>}
-          {socialError && <div className="notice notice-error">{socialError}</div>}
-          {event.priceCentavos > 0 && !event.hitPayPaymentLink && <div className="notice notice-error">The organizer hasn’t added a HitPay payment link yet.</div>}
+          <div className="event-host-line"><span className="avatar">{initials(organizer?.fullName || event.organizerName)}</span><span>Hosted by <strong>{organizer?.fullName || event.organizerName || "Independent organizer"}</strong></span><span className="verified-host"><Check size={12} /> Community host</span></div>
         </div>
       </div>
       <div className="event-detail-layout">
@@ -115,7 +92,7 @@ export default function EventDetails() {
           </section>
           <section className="detail-section"><h2>About this event</h2><div className="event-description">{(event.description || "Join us for a welcoming community experience.").split("\n").map((paragraph, index) => paragraph ? <p key={index}>{paragraph}</p> : <br key={index} />)}</div></section>
           <section className="detail-section"><div className="detail-section-heading"><div><h2>Where you’ll be</h2><p>{event.venueName} · {event.address}, {event.city}</p></div><a className="text-button" href={`https://www.google.com/maps/search/?api=1&query=${event.lat},${event.lng}`} target="_blank" rel="noreferrer">Open in Maps <ArrowRight size={14} /></a></div><EventMap events={[event]} className="detail-map" /></section>
-          <section className="detail-section event-good-to-know"><h2>Good to know</h2><div><p><Clock size={17} /><span><strong>Arrive a little early</strong>Doors open 30 minutes before the event. Have your QR ticket ready.</span></p><p><UsersRound size={17} /><span><strong>All are welcome</strong>This is an inclusive, community-focused experience.</span></p><p><ShieldCheck size={17} /><span><strong>Manual payment review</strong>For paid tickets, your organizer verifies HitPay payments before issuing QR passes.</span></p></div></section>
+          <section className="detail-section event-good-to-know"><h2>Good to know</h2><div><p><Clock size={17} /><span><strong>Arrive a little early</strong>Doors open 30 minutes before the event. Have your QR ticket ready.</span></p><p><UsersRound size={17} /><span><strong>All are welcome</strong>This is an inclusive, community-focused experience.</span></p><p><ShieldCheck size={17} /><span><strong>Book with confidence</strong>Secure checkout through PayMongo. Your unique QR pass appears in your ticket wallet.</span></p></div></section>
         </div>
         <aside className="checkout-card">
           <div className="checkout-price"><span>{event.priceCentavos ? formatMoney(event.priceCentavos) : "Free"}</span><small>per ticket</small></div>
@@ -126,9 +103,9 @@ export default function EventDetails() {
           <div className="checkout-total"><span>Total</span><strong>{formatMoney((event.priceCentavos || 0) * quantity)}</strong></div>
           {error && <div className="notice notice-error">{error}</div>}
           {notice && <div className="notice notice-success">{notice}</div>}
-          <button className="button button-dark button-full checkout-button" onClick={checkout} disabled={submitting || unavailable}>{submitting ? "Creating booking…" : isPast ? "Event has ended" : event.status === "cancelled" ? "Event cancelled" : remaining === 0 ? "Sold out" : event.priceCentavos && !event.hitPayPaymentLink ? "Payment setup incomplete" : event.priceCentavos ? "Get tickets" : "Reserve free tickets"}<ArrowRight size={17} /></button>
-          <p className="checkout-note"><ShieldCheck size={14} /> {event.priceCentavos ? "Manual payment confirmation by the organizer." : "Reserve your free tickets."}</p>
-          <p className="payment-methods">{event.priceCentavos ? "You’ll pay through the organizer’s HitPay link. Your request does not reserve capacity; tickets are issued only after the organizer verifies payment." : "Free tickets are confirmed after you reserve them."}</p>
+          <button className="button button-dark button-full checkout-button" onClick={checkout} disabled={submitting || unavailable}>{submitting ? "Opening secure checkout…" : isPast ? "Event has ended" : event.status === "cancelled" ? "Event cancelled" : remaining === 0 ? "Sold out" : event.priceCentavos ? "Get tickets" : "Reserve free tickets"}<ArrowRight size={17} /></button>
+          <p className="checkout-note"><ShieldCheck size={14} /> Secure checkout. No hidden fees.</p>
+          <div className="payment-methods"><span>GCash</span><span>Maya</span><span>QR Ph</span><span><CreditCard size={13} /> Card</span></div>
           {!isAuthenticated && <p className="checkout-login-note">You’ll log in or create an account before payment.</p>}
           {user?.id === event.organizerId && <Link className="text-button organizer-edit-link" to={`/organizer/events/${event.id}/edit`}>Manage this event <ArrowRight size={14} /></Link>}
         </aside>
