@@ -44,16 +44,22 @@ export function AuthProvider({ children }) {
     };
   }, []);
 
-  const register = useCallback(async ({ fullName, email, password, role }) => {
+  const register = useCallback(async ({ firstName, lastName, phone, email, password, role }) => {
+    if (!firebaseReady) throw new Error("Firebase is not configured. Add your settings to frontend/.env.local.");
     const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    await updateAuthProfile(credential.user, { displayName: fullName.trim() });
+    const normalizedFirstName = firstName.trim();
+    const normalizedLastName = lastName.trim();
+    const fullName = `${normalizedFirstName} ${normalizedLastName}`;
+    await updateAuthProfile(credential.user, { displayName: fullName });
     await setDoc(doc(db, "users", credential.user.uid), {
-      fullName: fullName.trim(),
+      firstName: normalizedFirstName,
+      lastName: normalizedLastName,
+      fullName,
       email: email.trim().toLowerCase(),
       role,
       status: "active",
       city: "Manila",
-      phone: "",
+      phone: phone.trim(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -61,6 +67,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = useCallback(async (email, password) => {
+    if (!firebaseReady) throw new Error("Firebase is not configured. Add your settings to frontend/.env.local.");
     const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
     if (!credential.user.emailVerified && import.meta.env.VITE_REQUIRE_EMAIL_VERIFICATION === "true") {
       await signOut(auth);
