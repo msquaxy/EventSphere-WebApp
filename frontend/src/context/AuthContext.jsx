@@ -45,6 +45,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const register = useCallback(async ({ firstName, lastName, phone, email, password, role }) => {
+    if (!firebaseReady) throw new Error("Firebase is not configured. Add your settings to frontend/.env.local.");
     const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
     const normalizedFirstName = firstName.trim();
     const normalizedLastName = lastName.trim();
@@ -66,6 +67,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   const login = useCallback(async (email, password) => {
+    if (!firebaseReady) throw new Error("Firebase is not configured. Add your settings to frontend/.env.local.");
     const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
     if (!credential.user.emailVerified && import.meta.env.VITE_REQUIRE_EMAIL_VERIFICATION === "true") {
       await signOut(auth);
