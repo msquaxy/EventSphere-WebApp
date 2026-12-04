@@ -145,6 +145,21 @@ export function subscribeEventOrders(eventId, callback, onError) {
   );
 }
 
+export function subscribeOrdersForEvents(eventIds, callback, onError) {
+  const uniqueIds = [...new Set(eventIds)];
+  if (!uniqueIds.length) {
+    callback([]);
+    return () => {};
+  }
+
+  const ordersByEvent = new Map();
+  const unsubscribers = uniqueIds.map((eventId) => subscribeEventOrders(eventId, (orders) => {
+    ordersByEvent.set(eventId, orders);
+    callback([...ordersByEvent.values()].flat());
+  }, onError));
+  return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+}
+
 export async function getOrdersForEvents(eventIds) {
   if (!eventIds.length) return [];
   const snapshots = await Promise.all(eventIds.map((eventId) => getDocs(
