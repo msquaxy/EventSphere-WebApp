@@ -10,6 +10,7 @@ EventSphere is a community events web application for discovering local events, 
 - Protected routes and server-side authorization with Firestore rules and Cloud Functions
 - Attendee ticket wallet and booking history
 - Organizer event creation, editing, sales overview, and QR-code check-in
+- Organizer social links managed from the profile and shown on public event pages
 - Admin dashboard for managing members, events, and bookings
 - Manual HitPay payment links and organizer-confirmed paid bookings on the web
 - Local Firebase Emulator setup with seeded demonstration data

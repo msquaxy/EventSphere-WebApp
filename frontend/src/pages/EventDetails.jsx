@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, Clock,
+  ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, Clock, ExternalLink,
   MapPin, Minus, Plus, Share2, ShieldCheck, Ticket, UsersRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
-import { createManualHitPayOrder, getEvent, getOrganizer } from "../services/firestore.js";
+import { createManualHitPayOrder, getEvent, getOrganizerSocials } from "../services/firestore.js";
 import { createCheckout } from "../services/functions.js";
-import { errorMessage, formatDate, formatMoney, formatTime, initials, toDate } from "../lib/format.js";
+import { errorMessage, formatDate, formatMoney, formatTime, initials, isHttpsUrl, toDate } from "../lib/format.js";
 import EventMap from "../components/EventMap.jsx";
 import Loading from "../components/Loading.jsx";
 
@@ -16,7 +16,8 @@ export default function EventDetails() {
   const [searchParams] = useSearchParams();
   const { isAuthenticated, user } = useAuth();
   const [event, setEvent] = useState(null);
-  const [organizer, setOrganizer] = useState(null);
+  const [organizerSocials, setOrganizerSocials] = useState(null);
+  const [socialError, setSocialError] = useState("");
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
   const [submitting, setSubmitting] = useState(false);
@@ -27,12 +28,19 @@ export default function EventDetails() {
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setOrganizerSocials(null);
+    setSocialError("");
     getEvent(eventId).then(async (result) => {
       if (!active) return;
       setEvent(result);
       if (result?.organizerId) {
-        try { setOrganizer(await getOrganizer(result.organizerId)); }
-        catch { setOrganizer(null); }
+        try {
+          const links = await getOrganizerSocials(result.organizerId);
+          if (active) setOrganizerSocials(links);
+        }
+        catch (err) {
+          if (active) setSocialError(errorMessage(err, "Could not load organizer links."));
+        }
       }
       if (active) setLoading(false);
     }).catch((err) => { if (active) { setError(errorMessage(err)); setLoading(false); } });
@@ -42,6 +50,13 @@ export default function EventDetails() {
   const remaining = useMemo(() => Math.max(0, (event?.capacity || 0) - (event?.soldCount || 0) - (event?.reservedCount || 0)), [event]);
   const isPast = event && toDate(event.startAt) < new Date();
   const unavailable = !event || event.status !== "published" || remaining < 1 || isPast || (event.priceCentavos > 0 && !event.hitPayPaymentLink);
+  const socialLinks = [
+    ["Instagram", organizerSocials?.instagram],
+    ["Facebook", organizerSocials?.facebook],
+    ["TikTok", organizerSocials?.tiktok],
+    ["YouTube", organizerSocials?.youtube],
+    ["Website", organizerSocials?.website],
+  ].filter(([, url]) => isHttpsUrl(url));
 
   const checkout = async () => {
     setError("");
@@ -85,7 +100,9 @@ export default function EventDetails() {
           <span className="section-kicker">{event.city.toUpperCase()} · {event.category.toUpperCase()}</span>
           <h1>{event.title}</h1>
           <p>{event.summary}</p>
-          <div className="event-host-line"><span className="avatar">{initials(organizer?.fullName || event.organizerName)}</span><span>Hosted by <strong>{organizer?.fullName || event.organizerName || "Independent organizer"}</strong></span><span className="verified-host"><Check size={12} /> Community host</span></div>
+          <div className="event-host-line"><span className="avatar">{initials(event.organizerName)}</span><span>Hosted by <strong>{event.organizerName || "Independent organizer"}</strong></span><span className="verified-host"><Check size={12} /> Community host</span></div>
+          {socialLinks.length > 0 && <div className="organizer-social-links"><strong>Follow the organizer</strong>{socialLinks.map(([label, url]) => <a key={label} href={url.trim()} target="_blank" rel="noopener noreferrer">{label}<ExternalLink size={13} /></a>)}</div>}
+          {socialError && <div className="notice notice-error">{socialError}</div>}
         </div>
       </div>
       <div className="event-detail-layout">

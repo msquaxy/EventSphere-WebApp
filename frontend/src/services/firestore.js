@@ -99,7 +99,6 @@ export async function confirmManualHitPayOrder(orderId, organizerId) {
   });
 }
 
-
 export async function checkInTicket(eventId, rawCode, organizerId) {
   const code = String(rawCode || "").trim().toUpperCase();
   if (!eventId || !code) throw new Error("Enter a ticket code.");
@@ -230,10 +229,17 @@ export function subscribeOrder(orderId, callback, onError) {
   }, onError);
 }
 
-export async function getOrganizer(organizerId) {
+export async function getOrganizerSocials(organizerId) {
   if (!organizerId) return null;
-  const snapshot = await getDoc(doc(db, "users", organizerId));
+  const snapshot = await getDoc(doc(db, "organizerSocials", organizerId));
   return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null;
+}
+
+export async function saveOrganizerSocials(organizerId, values) {
+  await setDoc(doc(db, "organizerSocials", organizerId), {
+    ...values,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function addSavedEvent(userId, eventId) {
