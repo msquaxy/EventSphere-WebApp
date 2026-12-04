@@ -7,6 +7,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -18,6 +19,85 @@ export async function getEvent(eventId) {
   const snapshot = await getDoc(doc(db, "events", eventId));
   return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null;
 }
+
+export async function createManualHitPayOrder(event, user, quantity) {
+  if (!event?.hitPayPaymentLink || !Number.isInteger(quantity) || quantity < 1 || quantity > 6) {
+    throw new Error("This event is not ready for manual HitPay checkout.");
+  }
+  const orderRef = doc(collection(db, "orders"));
+  const reference = `ES-${orderRef.id.slice(0, 8).toUpperCase()}`;
+  await setDoc(orderRef, {
+    reference,
+    eventId: event.id,
+    attendeeId: user.id,
+    attendeeName: user.fullName,
+    attendeeEmail: user.email,
+    quantity,
+    totalCentavos: event.priceCentavos * quantity,
+    eventStartAt: event.startAt,
+    paymentProvider: "hitpay_manual",
+    paymentLink: event.hitPayPaymentLink,
+    status: "pending_manual",
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return { orderId: orderRef.id };
+}
+
+export async function confirmManualHitPayOrder(orderId, organizerId) {
+  return runTransaction(db, async (transaction) => {
+    const orderRef = doc(db, "orders", orderId);
+    const orderSnapshot = await transaction.get(orderRef);
+    if (!orderSnapshot.exists()) throw new Error("Booking not found.");
+    const order = orderSnapshot.data();
+    if (order.status !== "pending_manual" || order.paymentProvider !== "hitpay_manual") {
+      throw new Error("This booking is no longer waiting for payment confirmation.");
+    }
+
+    const eventRef = doc(db, "events", order.eventId);
+    const eventSnapshot = await transaction.get(eventRef);
+    if (!eventSnapshot.exists()) throw new Error("Event not found.");
+    const event = eventSnapshot.data();
+    const startAt = event.startAt?.toDate ? event.startAt.toDate() : new Date(event.startAt);
+    const available = event.capacity - (event.soldCount || 0) - (event.reservedCount || 0);
+    if (event.status !== "published" || startAt <= new Date()) {
+      throw new Error("This event is no longer accepting ticket confirmations.");
+    }
+    if (order.quantity > available) {
+      throw new Error("There are not enough tickets remaining. Do not confirm this payment; arrange a refund.");
+    }
+
+    const ticketRefs = Array.from({ length: order.quantity }, () => doc(collection(db, "tickets")));
+    const timestamp = serverTimestamp();
+    transaction.update(orderRef, {
+      status: "paid",
+      ticketIds: ticketRefs.map((ticketRef) => ticketRef.id),
+      manualConfirmedBy: organizerId,
+      paidAt: timestamp,
+      updatedAt: timestamp,
+    });
+    transaction.update(eventRef, {
+      soldCount: (event.soldCount || 0) + order.quantity,
+      lastManualConfirmationOrderId: orderId,
+      updatedAt: timestamp,
+    });
+    ticketRefs.forEach((ticketRef) => {
+      const bytes = crypto.getRandomValues(new Uint8Array(6));
+      const code = `ES-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("").toUpperCase()}`;
+      transaction.set(ticketRef, {
+        orderId,
+        eventId: order.eventId,
+        attendeeId: order.attendeeId,
+        attendeeName: order.attendeeName,
+        code,
+        status: "valid",
+        createdAt: timestamp,
+      });
+    });
+    return { eventTitle: event.title, quantity: order.quantity };
+  });
+}
+
 
 export function subscribePublishedEvents(callback, onError) {
   return onSnapshot(
