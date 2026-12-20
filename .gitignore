@@ -2,7 +2,9 @@ node_modules/
 dist/
 .env
 .env.local
+.env.*.local
 frontend/.env.local
+frontend/.env.*.local
 frontend/dist/
 functions/node_modules/
 functions/.env

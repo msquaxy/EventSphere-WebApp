@@ -34,13 +34,15 @@ service cloud.firestore {
       let event = get(/databases/$(database)/documents/events/$(data.eventId)).data;
       let user = profile(request.auth.uid);
       return activeUser()
-        && data.keys().hasOnly(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'paymentLink', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasAll(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'paymentLink', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'attendeePhone', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'paymentLink', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'attendeePhone', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'paymentLink', 'status', 'createdAt', 'updatedAt'])
         && data.reference is string
         && data.reference.matches('^ES-[A-Z0-9]{8}$')
         && data.attendeeId == request.auth.uid
         && data.attendeeName == user.fullName
         && data.attendeeEmail == user.email
+        && data.attendeePhone is string
+        && data.attendeePhone.matches('^[0-9+][0-9 ()+.-]{5,23}$')
         && data.quantity is int
         && data.quantity >= 1
         && data.quantity <= 6
@@ -58,6 +60,80 @@ service cloud.firestore {
         && data.status == 'pending_manual'
         && data.createdAt == request.time
         && data.updatedAt == request.time;
+    }
+    function validFreeOrder(data) {
+      let event = get(/databases/$(database)/documents/events/$(data.eventId)).data;
+      let user = profile(request.auth.uid);
+      return activeUser()
+        && data.keys().hasOnly(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'attendeePhone', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'status', 'ticketIds', 'paidAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasAll(['reference', 'eventId', 'attendeeId', 'attendeeName', 'attendeeEmail', 'attendeePhone', 'quantity', 'totalCentavos', 'eventStartAt', 'paymentProvider', 'status', 'ticketIds', 'paidAt', 'createdAt', 'updatedAt'])
+        && data.reference is string
+        && data.reference.matches('^ES-[A-Z0-9]{8}$')
+        && data.attendeeId == request.auth.uid
+        && data.attendeeName == user.fullName
+        && data.attendeeEmail == user.email
+        && (data.attendeePhone == null || (data.attendeePhone is string && data.attendeePhone.matches('^[0-9+][0-9 ()+.-]{5,23}$')))
+        && data.quantity is int
+        && data.quantity >= 1
+        && data.quantity <= 6
+        && data.ticketIds is list
+        && data.ticketIds.size() == data.quantity
+        && event.status == 'published'
+        && event.startAt > request.time
+        && event.priceCentavos is int
+        && event.priceCentavos == 0
+        && event.capacity - event.soldCount - event.reservedCount >= data.quantity
+        && data.totalCentavos == 0
+        && data.eventStartAt == event.startAt
+        && data.paymentProvider == 'free'
+        && data.status == 'paid'
+        && data.paidAt == request.time
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+    function freeTicketCreated(orderId, ticketId) {
+      let ticketPath = /databases/$(database)/documents/tickets/$(ticketId);
+      let ticket = getAfter(ticketPath).data;
+      let orderPath = /databases/$(database)/documents/orders/$(orderId);
+      let order = getAfter(orderPath).data;
+      return existsAfter(ticketPath)
+        && ticket.orderId == orderId
+        && ticket.eventId == order.eventId
+        && ticket.attendeeId == order.attendeeId
+        && ticket.attendeeName == order.attendeeName
+        && ticket.status == 'valid'
+        && ticket.code is string
+        && ticket.createdAt == request.time;
+    }
+    function validFreeTicketIds(orderId, ticketIds) {
+      let quantity = getAfter(/databases/$(database)/documents/orders/$(orderId)).data.quantity;
+      return ticketIds is list
+        && ticketIds.size() == quantity
+        && ticketIds.toSet().size() == quantity
+        && (quantity < 1 || freeTicketCreated(orderId, ticketIds[0]))
+        && (quantity < 2 || freeTicketCreated(orderId, ticketIds[1]))
+        && (quantity < 3 || freeTicketCreated(orderId, ticketIds[2]))
+        && (quantity < 4 || freeTicketCreated(orderId, ticketIds[3]))
+        && (quantity < 5 || freeTicketCreated(orderId, ticketIds[4]))
+        && (quantity < 6 || freeTicketCreated(orderId, ticketIds[5]));
+    }
+    function validFreeSaleEventUpdate(eventId) {
+      let orderId = request.resource.data.lastFreeReservationOrderId;
+      let orderPath = /databases/$(database)/documents/orders/$(orderId);
+      let orderAfter = getAfter(orderPath).data;
+      return activeUser()
+        && resource.data.status == 'published'
+        && resource.data.priceCentavos == 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['soldCount', 'reservedCount', 'updatedAt', 'lastFreeReservationOrderId'])
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.soldCount == resource.data.soldCount + orderAfter.quantity
+        && request.resource.data.reservedCount == resource.data.reservedCount
+        && request.resource.data.soldCount + request.resource.data.reservedCount <= request.resource.data.capacity
+        && orderAfter.eventId == eventId
+        && orderAfter.attendeeId == request.auth.uid
+        && orderAfter.status == 'paid'
+        && orderAfter.paymentProvider == 'free'
+        && validFreeTicketIds(orderId, orderAfter.ticketIds);
     }
     function ticketCreatedForManualOrder(orderId, ticketId) {
       let ticketPath = /databases/$(database)/documents/tickets/$(ticketId);
@@ -84,6 +160,25 @@ service cloud.firestore {
         && (quantity < 5 || ticketCreatedForManualOrder(orderId, ticketIds[4]))
         && (quantity < 6 || ticketCreatedForManualOrder(orderId, ticketIds[5]));
     }
+    function canCreateFreeTicket(ticketId) {
+      let orderId = request.resource.data.orderId;
+      let orderPath = /databases/$(database)/documents/orders/$(orderId);
+      let orderAfter = getAfter(orderPath).data;
+      return activeUser()
+        && existsAfter(orderPath)
+        && orderAfter.status == 'paid'
+        && orderAfter.paymentProvider == 'free'
+        && orderAfter.attendeeId == request.auth.uid
+        && orderAfter.ticketIds.hasAny([ticketId])
+        && request.resource.data.keys().hasOnly(['orderId', 'eventId', 'attendeeId', 'attendeeName', 'code', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['orderId', 'eventId', 'attendeeId', 'attendeeName', 'code', 'status', 'createdAt'])
+        && request.resource.data.eventId == orderAfter.eventId
+        && request.resource.data.attendeeId == orderAfter.attendeeId
+        && request.resource.data.attendeeName == orderAfter.attendeeName
+        && request.resource.data.status == 'valid'
+        && request.resource.data.code is string
+        && request.resource.data.createdAt == request.time;
+    }
     function validManualConfirmation(orderId) {
       let eventPath = /databases/$(database)/documents/events/$(resource.data.eventId);
       let eventBefore = get(eventPath).data;
@@ -104,6 +199,16 @@ service cloud.firestore {
         && eventAfter.reservedCount == eventBefore.reservedCount
         && eventAfter.lastManualConfirmationOrderId == orderId;
     }
+    function validManualRefund() {
+      return ownsEvent(resource.data.eventId)
+        && resource.data.status == 'pending_manual'
+        && resource.data.paymentProvider == 'hitpay_manual'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'refundRequestedBy', 'refundRequestedAt'])
+        && request.resource.data.status == 'refund_required'
+        && request.resource.data.refundRequestedBy == request.auth.uid
+        && request.resource.data.refundRequestedAt == request.time
+        && request.resource.data.updatedAt == request.time;
+    }
     function validManualSaleEventUpdate(eventId) {
       let orderId = request.resource.data.lastManualConfirmationOrderId;
       let orderPath = /databases/$(database)/documents/orders/$(orderId);
@@ -122,6 +227,23 @@ service cloud.firestore {
         && request.resource.data.soldCount == resource.data.soldCount + orderBefore.quantity
         && request.resource.data.soldCount + resource.data.reservedCount <= resource.data.capacity
         && request.resource.data.reservedCount == resource.data.reservedCount;
+    }
+    function validManualReservationEventUpdate(eventId) {
+      let orderId = request.resource.data.lastManualReservationOrderId;
+      let orderPath = /databases/$(database)/documents/orders/$(orderId);
+      let orderAfter = getAfter(orderPath).data;
+      return activeUser()
+        && resource.data.status == 'published'
+        && resource.data.priceCentavos > 0
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservedCount', 'updatedAt', 'lastManualReservationOrderId'])
+        && request.resource.data.updatedAt == request.time
+        && orderAfter.eventId == eventId
+        && orderAfter.attendeeId == request.auth.uid
+        && orderAfter.status == 'pending_manual'
+        && orderAfter.paymentProvider == 'hitpay_manual'
+        && orderAfter.paymentLink == resource.data.hitPayPaymentLink
+        && request.resource.data.reservedCount == resource.data.reservedCount + orderAfter.quantity
+        && request.resource.data.reservedCount + resource.data.soldCount <= resource.data.capacity;
     }
     function canCreateManualTicket(ticketId) {
       let orderId = request.resource.data.orderId;
@@ -223,7 +345,9 @@ service cloud.firestore {
         && request.resource.data.capacity >= resource.data.soldCount + resource.data.reservedCount
         && validEventPaymentLink(request.resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['soldCount', 'reservedCount'])
-        || validManualSaleEventUpdate(eventId);
+        || validManualSaleEventUpdate(eventId)
+        || validManualReservationEventUpdate(eventId)
+        || validFreeSaleEventUpdate(eventId);
       allow delete: if isAdmin() || (activeUser() && resource.data.organizerId == request.auth.uid && resource.data.status == 'draft');
     }
 
@@ -231,16 +355,19 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (activeUser() && resource.data.attendeeId == request.auth.uid)
         || ownsEvent(resource.data.eventId);
-      allow create: if validManualOrder(request.resource.data);
-      allow update: if isAdmin() || validManualConfirmation(orderId);
-      allow delete: if isAdmin();
+      allow create: if validManualOrder(request.resource.data) || validFreeOrder(request.resource.data);
+      allow update: if isAdmin() || validManualConfirmation(orderId) || validManualRefund();
+      allow delete: if isAdmin()
+        || (ownsEvent(resource.data.eventId)
+          && resource.data.status == 'pending_manual'
+          && resource.data.paymentProvider == 'hitpay_manual');
     }
 
     match /tickets/{ticketId} {
       allow read: if isAdmin()
         || (activeUser() && resource.data.attendeeId == request.auth.uid)
         || ownsEvent(resource.data.eventId);
-      allow create: if isAdmin() || canCreateManualTicket(ticketId);
+      allow create: if isAdmin() || canCreateManualTicket(ticketId) || canCreateFreeTicket(ticketId);
       allow update: if isAdmin() || canOrganizerCheckInTicket();
       allow delete: if isAdmin();
     }

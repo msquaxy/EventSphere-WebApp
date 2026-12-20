@@ -35,6 +35,20 @@ export function formatMoney(centavos = 0) {
   }).format(centavos / 100);
 }
 
+export function normalizePhone(value) {
+  return String(value || "").replace(/[^\d+\-\s().]/g, "").trim();
+}
+
+export function isValidPhone(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 15;
+}
+
+export function phoneHref(value) {
+  const digits = String(value || "").replace(/[^\d+]/g, "");
+  return digits.length > 1 ? `tel:${digits}` : "";
+}
+
 export function initials(name = "") {
   return name.split(" ").filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 }
@@ -76,4 +90,29 @@ export function haversineKm(a, b) {
 
 export function classNames(...values) {
   return values.filter(Boolean).join(" ");
+}
+
+export const unlimitedCapacityValue = 999_999;
+
+export function isUnlimitedCapacity(event) {
+  return Boolean(event?.capacityUnlimited);
+}
+
+export function remainingTickets(event) {
+  if (!event) return 0;
+  if (isUnlimitedCapacity(event)) return Infinity;
+  return Math.max(0, (event.capacity || 0) - (event.soldCount || 0) - (event.reservedCount || 0));
+}
+
+export const walletStates = {
+  ready: { label: "Ready to go", pill: "status-valid" },
+  checked_in: { label: "Checked in", pill: "status-checked_in" },
+  ended: { label: "Event ended", pill: "status-expired" },
+};
+
+export function ticketWalletState(ticket, event) {
+  if (ticket?.status === "checked_in") return "checked_in";
+  const start = toDate(event?.startAt);
+  if (!start || event?.status === "cancelled" || start <= new Date()) return "ended";
+  return "ready";
 }

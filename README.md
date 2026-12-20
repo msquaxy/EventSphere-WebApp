@@ -12,7 +12,7 @@ EventSphere is a community events web application for discovering local events, 
 - Organizer event creation, editing, sales overview, and QR-code check-in
 - Organizer social links managed from the profile and shown on public event pages
 - Admin dashboard for managing members, events, and bookings
-- Manual HitPay payment links and organizer-confirmed paid bookings on the web
+- Hosted HitPay checkout with automatic ticket issuance on the web and mobile
 - Local Firebase Emulator setup with seeded demonstration data
 
 ## Technology Stack
@@ -21,7 +21,7 @@ EventSphere is a community events web application for discovering local events, 
 - Authentication and database: Firebase Authentication and Cloud Firestore
 - Backend: Firebase Cloud Functions with the Firebase Admin SDK
 - Hosting: Firebase Hosting
-- Web payments: organizer-managed HitPay payment links with manual verification
+- Web payments: HitPay hosted payment requests created by Cloud Functions
 - Maps: Mapbox
 - Tickets: QR code generation and ZXing barcode scanning
 
@@ -227,9 +227,9 @@ npm.cmd run dev
 
 ### 7. Deploy Cloud Functions
 
-The web app uses Firestore for paid HitPay booking requests, organizer confirmation, and QR check-in. Cloud
-Functions are still used for free-ticket checkout, booking cancellation, reservation cleanup, and mobile
-checkout/check-in:
+The web and mobile apps both start paid checkout through the `createCheckoutSession` Cloud Function, which creates
+the HitPay payment request and holds event capacity. Cloud Functions also handle free-ticket checkout, booking
+cancellation, reservation cleanup, and QR check-in:
 
 ```powershell
 npm.cmd run deploy:functions
@@ -246,21 +246,30 @@ Copy `functions/.env.example` to `functions/.env` and configure these server-sid
 
 Register the deployed `hitpayWebhook` function URL in the HitPay Dashboard and subscribe to
 `payment_request.completed`. Set `HITPAY_WEBHOOK_SALT` to the salt for that webhook endpoint. The webhook
-validates HitPay's signature and confirms the amount and currency for mobile/legacy hosted checkout before tickets are issued. Keep the legacy
+validates HitPay's signature and confirms the amount and currency before tickets are issued. Keep the legacy
 `PAYMONGO_WEBHOOK_SECRET` configured until any existing PayMongo checkout sessions have settled.
 
 HitPay's sandbox uses separate credentials and has a limited set of payment methods; it may not support
 PHP methods. Use the production HitPay account and its enabled PHP payment methods only when ready for real
 payments. The integration leaves `payment_methods[]` unspecified so HitPay offers methods enabled for the account.
 
-### Manual HitPay links for web events
+### Hosted HitPay checkout
 
-For a paid web event, create a reusable HitPay payment link that allows the attendee to enter an amount, then
-paste its HTTPS URL into the event's **HitPay payment link** field before publishing. Attendees create a booking
-request, pay the displayed total through that link, and include the booking reference in the payment note when
-possible. The organizer must independently verify the successful payment and exact amount in HitPay, then
-confirm it in Organizer Studio to issue tickets. Payments are not detected automatically, and pending requests
-do not reserve event capacity; if capacity is gone before confirmation, the organizer must arrange a refund.
+A paid booking runs through `createCheckoutSession`: it reserves capacity for 30 minutes, opens a HitPay payment
+request, and redirects the attendee to HitPay's hosted page. When HitPay posts `payment_request.completed` to
+`hitpayWebhook`, the signature, reference, session id, amount, and currency are verified before `fulfillOrder`
+issues the QR tickets. The attendee's `/checkout/return` page listens to the order document and shows the passes as
+soon as the webhook lands, so no organizer action is needed.
+
+`APP_ORIGIN` must be configured, because the function builds the redirect URL from it and browsers on `http://`
+origins are rejected. Without it, paid checkout fails with "Set APP_ORIGIN to your secure website URL."
+
+### Legacy manual HitPay links
+
+Earlier web bookings were created directly in Firestore against the event's **HitPay payment link** field, with the
+organizer confirming payment by hand. No new orders take that path, but any existing `pending_manual` bookings stay
+visible in the attendee wallet and Organizer Studio until they are confirmed or refunded, so keep that field
+populated on events that still have pending requests.
 
 ### 8. Build and deploy hosting
 

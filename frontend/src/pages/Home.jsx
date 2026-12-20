@@ -2,16 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowRight, ArrowUpRight, CalendarDays, Check, ChevronDown, Compass, Cpu, Dumbbell,
-  HeartHandshake, Map, MapPin, Music2, Palette, Search, ShieldCheck, ShoppingBag,
+  Globe, HeartHandshake, Map, MapPin, Music2, Palette, Search, ShieldCheck, ShoppingBag,
   SlidersHorizontal, Sparkles, Ticket, Utensils, UsersRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 import { addSavedEvent, removeSavedEvent, subscribePublishedEvents, subscribeSavedEvents } from "../services/firestore.js";
 import { errorMessage, haversineKm, toDate } from "../lib/format.js";
+import { citiesInRegion, phRegions, regionForCity } from "../lib/philippines.js";
 import EventCard from "../components/EventCard.jsx";
 import EventMap from "../components/EventMap.jsx";
 import EmptyState from "../components/EmptyState.jsx";
 import Loading from "../components/Loading.jsx";
+
+const pluralize = (count, singular, plural) => (count === 1 ? singular : plural);
 
 const categories = [
   { name: "All events", icon: Sparkles },
@@ -29,10 +32,10 @@ export default function Home() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [query, setQuery] = useState("");
   const [category, setCategory] = useState(searchParams.get("category") || "All events");
   const [dateFilter, setDateFilter] = useState("all");
-  const [city, setCity] = useState("Manila");
+  const [region, setRegion] = useState("All regions");
+  const [city, setCity] = useState("All cities");
   const [mapView, setMapView] = useState(false);
   const [saved, setSaved] = useState([]);
   const [notice, setNotice] = useState("");
@@ -78,9 +81,8 @@ export default function Home() {
     return events.filter((event) => {
       const start = toDate(event.startAt);
       if (!start || start < now) return false;
-      const searchable = `${event.title} ${event.description} ${event.venueName} ${event.city} ${event.category}`.toLowerCase();
-      if (query && !searchable.includes(query.toLowerCase())) return false;
       if (category !== "All events" && event.category !== category) return false;
+      if (region !== "All regions" && (event.region || regionForCity(event.city)) !== region) return false;
       if (city !== "All cities" && event.city !== city) return false;
       if (dateFilter === "today" && (!start || start > endOfToday)) return false;
       if (dateFilter === "week" && (!start || start > endOfWeek)) return false;
@@ -88,11 +90,22 @@ export default function Home() {
       if (coordinates && haversineKm(coordinates, event) > radius) return false;
       return true;
     });
-  }, [events, query, category, city, dateFilter, coordinates, radius]);
+  }, [events, category, region, city, dateFilter, coordinates, radius]);
+
+  const cityOptions = useMemo(() => citiesInRegion(region), [region]);
 
   const loadingEvents = loading && events.length === 0;
-  const publishedCount = events.filter((event) => event.status === "published").length;
-  const totalTickets = events.reduce((total, event) => total + (event.soldCount || 0), 0);
+  const communityStats = useMemo(() => {
+    const now = new Date();
+    const live = events.filter((event) => event.status === "published");
+    const upcoming = live.filter((event) => toDate(event.startAt) > now);
+    return {
+      events: upcoming.length,
+      hosts: new Set(upcoming.map((event) => event.organizerId).filter(Boolean)).size,
+      tickets: live.reduce((total, event) => total + (event.soldCount || 0), 0),
+      ready: !loading || events.length > 0,
+    };
+  }, [events, loading]);
 
   const selectCategory = (name) => {
     setCategory(name);
@@ -100,8 +113,18 @@ export default function Home() {
     else setSearchParams({ category: name });
   };
 
-  const handleSearch = (event) => {
-    event.preventDefault();
+  const changeRegion = (name) => {
+    setRegion(name);
+    setCoordinates(null);
+    setCity((current) => (name !== "All regions" && citiesInRegion(name).includes(current) ? current : "All cities"));
+  };
+
+  const changeCity = (name) => {
+    setCity(name);
+    setCoordinates(null);
+  };
+
+  const exploreEvents = () => {
     document.getElementById("events")?.scrollIntoView({ behavior: "smooth" });
   };
 
@@ -125,6 +148,7 @@ export default function Home() {
     setLocating(true);
     navigator.geolocation.getCurrentPosition((position) => {
       setCoordinates({ lat: position.coords.latitude, lng: position.coords.longitude });
+      setRegion("All regions");
       setCity("All cities");
       setLocating(false);
       setNotice("Showing events within your selected radius.");
@@ -141,29 +165,20 @@ export default function Home() {
           <div className="eyebrow"><span className="eyebrow-icon"><Compass size={14} /></span> YOUR CITY. YOUR PEOPLE.</div>
           <h1>Good things happen when we <span className="hero-highlight">show up.<svg viewBox="0 0 280 18" preserveAspectRatio="none" aria-hidden="true"><path d="M3 13C74 2 178 2 276 8" /></svg></span></h1>
           <p className="hero-description">Discover local happenings, meet your kind of people, and make a little more room for real life.</p>
-          <form className="hero-search" onSubmit={handleSearch}>
-            <Search size={21} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search events, venues, or interests" aria-label="Search events" />
-            <button type="submit">Explore events <ArrowRight size={17} /></button>
-          </form>
-          <div className="hero-social-proof">
-            <div className="avatar-stack"><span>JM</span><span>AK</span><span>RS</span><span>+2k</span></div>
-            <div><div className="proof-stars">★★★★★</div><p>Join locals finding their next favorite thing</p></div>
-          </div>
+          <button className="button button-dark hero-explore" onClick={exploreEvents}>Explore events <ArrowRight size={17} /></button>
         </div>
         <div className="hero-visual">
           <div className="hero-image-main"><img src="/images/night-market.jpg" alt="A crowd celebrating together at a live event" /><div className="hero-image-label"><span>THIS WEEKEND</span><strong>24 reasons to get out</strong></div></div>
           <div className="hero-image-small"><img src="/images/pottery-workshop-v2.jpg" alt="Hands shaping clay at a pottery workshop" /><span>Make something. Meet someone.</span></div>
-          <div className="floating-event-card"><span className="floating-icon"><Ticket size={20} /></span><div><strong>Your next good time</strong><span>is closer than you think</span></div><ArrowUpRight size={18} /></div>
           <span className="hero-doodle" aria-hidden="true">✳</span>
         </div>
       </section>
 
       <section className="community-strip">
         <div className="page-shell community-strip-inner">
-          <div><strong>{publishedCount || "6"}</strong><span>curated local events</span></div>
-          <div><strong>{totalTickets ? `${totalTickets}+` : "1.2k+"}</strong><span>happy event-goers</span></div>
-          <div><strong>40+</strong><span>independent hosts</span></div>
+          <div><strong>{communityStats.ready ? communityStats.events : "—"}</strong><span>{pluralize(communityStats.events, "curated local event", "curated local events")}</span></div>
+          <div><strong>{communityStats.ready ? communityStats.tickets : "—"}</strong><span>{pluralize(communityStats.tickets, "ticket booked", "tickets booked")}</span></div>
+          <div><strong>{communityStats.ready ? communityStats.hosts : "—"}</strong><span>{pluralize(communityStats.hosts, "independent host", "independent hosts")}</span></div>
           <div className="community-promise"><HeartHandshake size={27} /><span>Built for community.<br /><strong>Powered by local.</strong></span></div>
         </div>
       </section>
@@ -178,7 +193,8 @@ export default function Home() {
         </div>
         <div className="filter-bar">
           <div className="filter-group">
-            <label><MapPin size={15} /><select value={city} onChange={(event) => { setCity(event.target.value); setCoordinates(null); }}><option>Manila</option><option>Makati</option><option>Quezon City</option><option>Pasig</option><option>Taguig</option><option>All cities</option></select><ChevronDown size={14} /></label>
+            <label><Globe size={15} /><select value={region} onChange={(event) => changeRegion(event.target.value)} aria-label="Region"><option>All regions</option>{phRegions.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}</select><ChevronDown size={14} /></label>
+            <label><MapPin size={15} /><select value={city} disabled={region === "All regions"} onChange={(event) => changeCity(event.target.value)} aria-label="City"><option>All cities</option>{cityOptions.map((name) => <option key={name}>{name}</option>)}</select><ChevronDown size={14} /></label>
             <label><CalendarDays size={15} /><select value={dateFilter} onChange={(event) => setDateFilter(event.target.value)}><option value="all">Any date</option><option value="today">Today</option><option value="week">Next 7 days</option><option value="month">Next 30 days</option></select><ChevronDown size={14} /></label>
             <button className={`location-filter ${coordinates ? "active" : ""}`} onClick={locate} disabled={locating}><Compass size={15} />{locating ? "Locating…" : coordinates ? `Within ${radius} km` : "Use my location"}</button>
           </div>
@@ -188,7 +204,7 @@ export default function Home() {
         {notice && <div className="notice notice-info">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss">×</button></div>}
         {loadError && <div className="notice notice-error">{loadError}</div>}
         {loadingEvents ? <Loading label="Finding good things near you…" /> : filteredEvents.length === 0 ? (
-          <EmptyState title="No events match just yet" description="Try a different category, date, or city. Good things are worth the search." action={<button className="button button-outline" onClick={() => { setQuery(""); selectCategory("All events"); setCity("Manila"); setDateFilter("all"); setCoordinates(null); }}>Clear all filters</button>} />
+          <EmptyState title="No events match just yet" description="Try a different region, category, date, or city. Good things are worth the search." action={<button className="button button-outline" onClick={() => { selectCategory("All events"); setRegion("All regions"); setCity("All cities"); setDateFilter("all"); setCoordinates(null); }}>Clear all filters</button>} />
         ) : mapView ? (
           <div className="discovery-map-layout">
             <div className="map-event-list">{filteredEvents.map((event) => <EventCard key={event.id} event={event} compact saved={saved.includes(event.id)} onSave={toggleSaved} />)}</div>

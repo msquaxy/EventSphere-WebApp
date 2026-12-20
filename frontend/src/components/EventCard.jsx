@@ -1,9 +1,9 @@
 import { ArrowUpRight, CalendarDays, Heart, MapPin } from "lucide-react";
 import { Link } from "react-router-dom";
-import { formatDate, formatMoney, formatTime } from "../lib/format.js";
+import { formatDate, formatMoney, formatTime, remainingTickets } from "../lib/format.js";
 
 export default function EventCard({ event, saved = false, onSave, compact = false }) {
-  const remaining = Math.max(0, (event.capacity || 0) - (event.soldCount || 0) - (event.reservedCount || 0));
+  const remaining = remainingTickets(event);
   return (
     <article className={`event-card ${compact ? "event-card-compact" : ""}`}>
       <div className="event-card-media">

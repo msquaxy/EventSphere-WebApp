@@ -33,6 +33,10 @@ function ticketCode() {
   return `ES-${randomBytes(6).toString("hex").toUpperCase()}`;
 }
 
+function normalizePhone(value) {
+  return String(value || "").replace(/[^\d+\-\s().]/g, "").trim();
+}
+
 async function fulfillOrder(orderId) {
   return db.runTransaction(async (transaction) => {
     const orderRef = db.collection("orders").doc(orderId);
@@ -123,6 +127,11 @@ export const createCheckoutSession = onCall(runtime, async (request) => {
   if (!eventId || !Number.isInteger(quantity) || quantity < 1 || quantity > 6) {
     throw new HttpsError("invalid-argument", "Choose between 1 and 6 tickets.");
   }
+  const attendeePhone = normalizePhone(request.data?.attendeePhone);
+  const phoneDigits = attendeePhone.replace(/\D/g, "");
+  if (attendeePhone && (phoneDigits.length < 7 || phoneDigits.length > 15)) {
+    throw new HttpsError("invalid-argument", "Add a contact number with 7 to 15 digits so the organizer can reach you.");
+  }
 
   const eventSnapshot = await db.collection("events").doc(eventId).get();
   if (!eventSnapshot.exists) throw new HttpsError("not-found", "This event is not available.");
@@ -159,6 +168,7 @@ export const createCheckoutSession = onCall(runtime, async (request) => {
       attendeeId: profile.id,
       attendeeName: profile.fullName,
       attendeeEmail: profile.email,
+      attendeePhone: attendeePhone || null,
       quantity,
       totalCentavos: current.priceCentavos * quantity,
       eventStartAt: current.startAt,

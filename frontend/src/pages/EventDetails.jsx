@@ -2,12 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft, ArrowRight, CalendarDays, Check, ChevronRight, Clock, ExternalLink,
-  MapPin, Minus, Plus, Share2, ShieldCheck, Ticket, UsersRound,
+  MapPin, Minus, Phone, Plus, Share2, ShieldCheck, Ticket, UsersRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
-import { createManualHitPayOrder, getEvent, getOrganizerSocials } from "../services/firestore.js";
-import { createCheckout } from "../services/functions.js";
-import { errorMessage, formatDate, formatMoney, formatTime, initials, isHttpsUrl, toDate } from "../lib/format.js";
+import { getEvent, getOrganizerSocials, reserveFreeTickets, reserveManualPaidTickets } from "../services/firestore.js";
+import { errorMessage, formatDate, formatMoney, formatTime, initials, isHttpsUrl, isUnlimitedCapacity, isValidPhone, normalizePhone, remainingTickets, toDate } from "../lib/format.js";
 import EventMap from "../components/EventMap.jsx";
 import Loading from "../components/Loading.jsx";
 
@@ -20,6 +19,7 @@ export default function EventDetails() {
   const [socialError, setSocialError] = useState("");
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
+  const [phone, setPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -47,9 +47,10 @@ export default function EventDetails() {
     return () => { active = false; };
   }, [eventId]);
 
-  const remaining = useMemo(() => Math.max(0, (event?.capacity || 0) - (event?.soldCount || 0) - (event?.reservedCount || 0)), [event]);
+  const remaining = useMemo(() => remainingTickets(event), [event]);
+  const unlimitedCapacity = isUnlimitedCapacity(event);
   const isPast = event && toDate(event.startAt) < new Date();
-  const unavailable = !event || event.status !== "published" || remaining < 1 || isPast || (event.priceCentavos > 0 && !event.hitPayPaymentLink);
+  const unavailable = !event || event.status !== "published" || remaining < 1 || isPast;
   const socialLinks = [
     ["Instagram", organizerSocials?.instagram],
     ["Facebook", organizerSocials?.facebook],
@@ -58,24 +59,26 @@ export default function EventDetails() {
     ["Website", organizerSocials?.website],
   ].filter(([, url]) => isHttpsUrl(url));
 
+  useEffect(() => {
+    if (user?.phone) setPhone(user.phone);
+  }, [user?.phone]);
+
   const checkout = async () => {
     setError("");
     if (!isAuthenticated) return navigate("/login", { state: { from: `/events/${eventId}` } });
+    if (event.priceCentavos > 0 && !isValidPhone(phone)) {
+      setError("Add a contact number with 7 to 15 digits so the organizer can reach you about your booking.");
+      return;
+    }
     setSubmitting(true);
     try {
-      if (event.priceCentavos > 0) {
-        const order = await createManualHitPayOrder(event, user, quantity);
-        navigate(`/checkout/return?orderId=${encodeURIComponent(order.orderId)}`);
+      if (event.priceCentavos === 0) {
+        const result = await reserveFreeTickets(eventId, quantity, phone);
+        navigate(`/checkout/return?orderId=${encodeURIComponent(result.orderId)}`);
         return;
       }
-      const session = await createCheckout(eventId, quantity);
-      if (session.free) {
-        navigate(`/checkout/return?orderId=${encodeURIComponent(session.orderId)}`);
-      } else if (session.demo) {
-        navigate(`/checkout/return?orderId=${encodeURIComponent(session.orderId)}&demo=1`);
-      } else {
-        window.location.assign(session.checkoutUrl);
-      }
+      const reservation = await reserveManualPaidTickets(eventId, quantity, phone);
+      navigate(`/checkout/return?orderId=${encodeURIComponent(reservation.orderId)}`);
     } catch (err) { setError(errorMessage(err, "Could not start checkout. Please try again.")); setSubmitting(false); }
   };
 
@@ -103,7 +106,6 @@ export default function EventDetails() {
           <div className="event-host-line"><span className="avatar">{initials(event.organizerName)}</span><span>Hosted by <strong>{event.organizerName || "Independent organizer"}</strong></span><span className="verified-host"><Check size={12} /> Community host</span></div>
           {socialLinks.length > 0 && <div className="organizer-social-links"><strong>Follow the organizer</strong>{socialLinks.map(([label, url]) => <a key={label} href={url.trim()} target="_blank" rel="noopener noreferrer">{label}<ExternalLink size={13} /></a>)}</div>}
           {socialError && <div className="notice notice-error">{socialError}</div>}
-          {event.priceCentavos > 0 && !event.hitPayPaymentLink && <div className="notice notice-error">The organizer hasn’t added a HitPay payment link yet.</div>}
         </div>
       </div>
       <div className="event-detail-layout">
@@ -111,24 +113,29 @@ export default function EventDetails() {
           <section className="detail-section detail-highlights">
             <div><span><CalendarDays size={21} /></span><div><small>DATE</small><strong>{formatDate(event.startAt, { weekday: "long" })}</strong><p>{formatTime(event.startAt)} – {formatTime(event.endAt)}</p></div></div>
             <div><span><MapPin size={21} /></span><div><small>LOCATION</small><strong>{event.venueName}</strong><p>{event.address}, {event.city}</p></div></div>
-            <div><span><Ticket size={21} /></span><div><small>TICKETS</small><strong>{event.priceCentavos ? formatMoney(event.priceCentavos) : "Free entry"}</strong><p>{remaining} spots remaining</p></div></div>
+            <div><span><Ticket size={21} /></span><div><small>TICKETS</small><strong>{event.priceCentavos ? formatMoney(event.priceCentavos) : "Free entry"}</strong><p>{unlimitedCapacity ? "No capacity limit" : `${remaining} spots remaining`}</p></div></div>
           </section>
           <section className="detail-section"><h2>About this event</h2><div className="event-description">{(event.description || "Join us for a welcoming community experience.").split("\n").map((paragraph, index) => paragraph ? <p key={index}>{paragraph}</p> : <br key={index} />)}</div></section>
           <section className="detail-section"><div className="detail-section-heading"><div><h2>Where you’ll be</h2><p>{event.venueName} · {event.address}, {event.city}</p></div><a className="text-button" href={`https://www.google.com/maps/search/?api=1&query=${event.lat},${event.lng}`} target="_blank" rel="noreferrer">Open in Maps <ArrowRight size={14} /></a></div><EventMap events={[event]} className="detail-map" /></section>
-          <section className="detail-section event-good-to-know"><h2>Good to know</h2><div><p><Clock size={17} /><span><strong>Arrive a little early</strong>Doors open 30 minutes before the event. Have your QR ticket ready.</span></p><p><UsersRound size={17} /><span><strong>All are welcome</strong>This is an inclusive, community-focused experience.</span></p><p><ShieldCheck size={17} /><span><strong>Manual payment review</strong>For paid tickets, your organizer verifies HitPay payments before issuing QR passes.</span></p></div></section>
+          <section className="detail-section event-good-to-know"><h2>Good to know</h2><div><p><Clock size={17} /><span><strong>Arrive a little early</strong>Doors open 30 minutes before the event. Have your QR ticket ready.</span></p><p><UsersRound size={17} /><span><strong>All are welcome</strong>This is an inclusive, community-focused experience.</span></p><p><ShieldCheck size={17} /><span><strong>Secure payment</strong>Paid tickets are charged through HitPay, and your QR passes are issued automatically once payment is confirmed.</span></p></div></section>
         </div>
         <aside className="checkout-card">
           <div className="checkout-price"><span>{event.priceCentavos ? formatMoney(event.priceCentavos) : "Free"}</span><small>per ticket</small></div>
-          <div className="availability-line"><span className="live-dot" />{remaining > 0 ? `${remaining} tickets available` : "This event is sold out"}</div>
-          <div className="capacity-track"><span style={{ width: `${Math.min(100, ((event.soldCount || 0) / Math.max(1, event.capacity)) * 100)}%` }} /></div>
+          <div className="availability-line"><span className="live-dot" />{remaining > 0 ? (unlimitedCapacity ? "Tickets available with no capacity limit" : `${remaining} tickets available`) : "This event is sold out"}</div>
+          {!unlimitedCapacity && <div className="capacity-track"><span style={{ width: `${Math.min(100, ((event.soldCount || 0) / Math.max(1, event.capacity)) * 100)}%` }} /></div>}
           <label className="quantity-label">Number of tickets</label>
           <div className="quantity-control"><button type="button" onClick={() => setQuantity((value) => Math.max(1, value - 1))} disabled={quantity <= 1} aria-label="Decrease quantity"><Minus size={16} /></button><strong>{quantity}</strong><button type="button" onClick={() => setQuantity((value) => Math.min(6, remaining, value + 1))} disabled={quantity >= Math.min(6, remaining)} aria-label="Increase quantity"><Plus size={16} /></button></div>
+          {event.priceCentavos > 0 && <div className="checkout-contact">
+            <label className="quantity-label" htmlFor="contact-number">Your contact number</label>
+            <div className="input-with-icon contact-input"><Phone size={18} /><input id="contact-number" type="tel" inputMode="tel" autoComplete="tel" placeholder="0917 123 4567" maxLength={24} value={phone} onChange={(change) => setPhone(normalizePhone(change.target.value))} disabled={submitting || unavailable} /></div>
+            <small>The organizer uses this to reach you about your booking, for example if the event sells out.</small>
+          </div>}
           <div className="checkout-total"><span>Total</span><strong>{formatMoney((event.priceCentavos || 0) * quantity)}</strong></div>
           {error && <div className="notice notice-error">{error}</div>}
           {notice && <div className="notice notice-success">{notice}</div>}
-          <button className="button button-dark button-full checkout-button" onClick={checkout} disabled={submitting || unavailable}>{submitting ? "Creating booking…" : isPast ? "Event has ended" : event.status === "cancelled" ? "Event cancelled" : remaining === 0 ? "Sold out" : event.priceCentavos && !event.hitPayPaymentLink ? "Payment setup incomplete" : event.priceCentavos ? "Get tickets" : "Reserve free tickets"}<ArrowRight size={17} /></button>
-          <p className="checkout-note"><ShieldCheck size={14} /> {event.priceCentavos ? "Manual payment confirmation by the organizer." : "Reserve your free tickets."}</p>
-          <p className="payment-methods">{event.priceCentavos ? "You’ll pay through the organizer’s HitPay link. Your request does not reserve capacity; tickets are issued only after the organizer verifies payment." : "Free tickets are confirmed after you reserve them."}</p>
+          <button className="button button-dark button-full checkout-button" onClick={checkout} disabled={submitting || unavailable}>{submitting ? "Creating booking…" : isPast ? "Event has ended" : event.status === "cancelled" ? "Event cancelled" : remaining === 0 ? "Sold out" : event.priceCentavos ? "Get tickets" : "Reserve free tickets"}<ArrowRight size={17} /></button>
+          <p className="checkout-note"><ShieldCheck size={14} /> {event.priceCentavos ? "Payment confirmed securely by HitPay." : "Reserve your free tickets."}</p>
+          <p className="payment-methods">{event.priceCentavos ? "You’ll be redirected to HitPay’s secure checkout. Your tickets are held for 30 minutes while you pay, and your QR passes appear here as soon as HitPay confirms." : "Free tickets are confirmed after you reserve them."}</p>
           {!isAuthenticated && <p className="checkout-login-note">You’ll log in or create an account before payment.</p>}
           {user?.id === event.organizerId && <Link className="text-button organizer-edit-link" to={`/organizer/events/${event.id}/edit`}>Manage this event <ArrowRight size={14} /></Link>}
         </aside>

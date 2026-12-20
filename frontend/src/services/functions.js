@@ -16,8 +16,8 @@ const invoke = (name) => {
   return httpsCallable(functions, name, { timeout: 30_000 });
 };
 
-export async function createCheckout(eventId, quantity) {
-  const result = await invoke("createCheckoutSession")({ eventId, quantity });
+export async function createCheckout(eventId, quantity, attendeePhone) {
+  const result = await invoke("createCheckoutSession")({ eventId, quantity, attendeePhone });
   if (!result.data.orderId || (!result.data.checkoutUrl && !result.data.free && !result.data.demo)) throw new Error("The payment session could not be created.");
   return result.data;
 }

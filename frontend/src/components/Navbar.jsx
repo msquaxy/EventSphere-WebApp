@@ -89,8 +89,6 @@ export default function Navbar() {
         {mobileOpen && (
           <nav className="mobile-nav" aria-label="Mobile navigation">
             <Link to="/">Discover events</Link>
-            <Link to="/organizer">For organizers</Link>
-            <Link to="/#how-it-works">How it works</Link>
             {isAuthenticated ? (
               <>
                 <Link to="/dashboard">My tickets</Link>
